@@ -8,6 +8,7 @@ import {
   rmSync,
   statSync,
   utimesSync,
+  writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 
@@ -38,6 +39,7 @@ const DIFF_ARGS = [
   "--unified=0",
   "--no-color",
   "--no-ext-diff",
+  "--no-textconv",
   "--src-prefix=a/",
   "--dst-prefix=b/",
   "--patch",
@@ -88,12 +90,12 @@ export async function stagedFiles(cwd: string): Promise<StagedFiles> {
   const deleted: Array<string> = [];
 
   for (const { path, x, y } of await readStatus(cwd)) {
-    if (!"AMRC".includes(x) || working.has(path)) {
+    if (!"AMRCT".includes(x) || working.has(path)) {
       continue;
     }
 
     working.add(path);
-    if ("ACMR".includes(y)) {
+    if ("ACMRT".includes(y)) {
       changed.push(path);
     } else if (y === "D") {
       deleted.push(path);
@@ -199,6 +201,22 @@ function restoreIndex(snapshot: string, index: string): void {
  */
 export async function snapshotIndex(cwd: string, path: string): Promise<IndexSnapshot> {
   const index = await indexPath(cwd);
+  if (!existsSync(index)) {
+    // A fresh repository has no index. The marker still locks the backup workflow.
+    writeFileSync(path, "", { flag: "wx" });
+    return {
+      restore: () => {
+        const lock = `${index}.lock`;
+        writeFileSync(lock, "", { flag: "wx" });
+        try {
+          rmSync(index, { force: true });
+        } finally {
+          rmSync(lock, { force: true });
+        }
+      },
+    };
+  }
+
   copyIndex(index, path, constants.COPYFILE_EXCL);
   try {
     const env = { GIT_INDEX_FILE: path };
@@ -215,7 +233,7 @@ export async function snapshotIndex(cwd: string, path: string): Promise<IndexSna
 
 export async function stage(cwd: string, paths: Array<string>): Promise<void> {
   if (paths.length > 0) {
-    await git(cwd, ["add", "-A", "--", ...paths]);
+    await git(cwd, ["--literal-pathspecs", "add", "-A", "--", ...paths]);
   }
 }
 
@@ -229,7 +247,7 @@ export async function wouldChange(cwd: string, paths: Array<string>): Promise<bo
       copyIndex(index, copy);
     }
     if (paths.length > 0) {
-      await git(cwd, ["add", "-A", "--", ...paths], env);
+      await git(cwd, ["--literal-pathspecs", "add", "-A", "--", ...paths], env);
     }
     const changed = await git(cwd, ["diff", "--cached", "--name-only"], env);
     return changed.trim() !== "";
@@ -244,16 +262,16 @@ export async function writePatch(
   files: Array<string> = [],
 ): Promise<void> {
   const paths = files.length > 0 ? ["--", ...files] : [];
-  await git(cwd, ["diff", ...DIFF_ARGS, "--output", output, ...paths]);
+  await git(cwd, ["--literal-pathspecs", "diff", ...DIFF_ARGS, "--output", output, ...paths]);
 }
 
-export async function applyPatch(cwd: string, patch: string, threeWay = false): Promise<void> {
-  await git(cwd, ["apply", ...APPLY_ARGS, ...(threeWay ? ["-3"] : []), patch]);
+export async function applyPatch(cwd: string, patch: string): Promise<void> {
+  await git(cwd, ["apply", ...APPLY_ARGS, patch]);
 }
 
 export async function checkout(cwd: string, paths: Array<string>): Promise<void> {
   if (paths.length > 0) {
-    await git(cwd, ["checkout", "-q", "--force", "--", ...paths]);
+    await git(cwd, ["--literal-pathspecs", "checkout", "-q", "--force", "--", ...paths]);
   }
 }
 

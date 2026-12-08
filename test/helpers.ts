@@ -23,6 +23,7 @@ export interface Repo extends TempDir {
 type Files = Record<string, string>;
 interface RepoOptions {
   dirName?: string;
+  initialCommit?: boolean;
 }
 
 export const FMT: string = `const fs = require("node:fs");
@@ -81,8 +82,10 @@ function createRepo(files: Files = {}, options: RepoOptions = {}): Repo {
   for (const [path, content] of Object.entries(files)) {
     write(path, content);
   }
-  git("add", "-A");
-  git("commit", "-q", "--allow-empty", "-m", "init");
+  if (options.initialCommit ?? true) {
+    git("add", "-A");
+    git("commit", "-q", "--allow-empty", "-m", "init");
+  }
 
   return {
     dir,

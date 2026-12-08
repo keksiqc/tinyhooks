@@ -135,7 +135,7 @@ export function createCommandGroups({
     const matches = createMatcher(pattern);
     const matched = relativeFiles
       .filter((file) => {
-        const outside = file.startsWith("..") || isAbsolute(file);
+        const outside = file === ".." || file.startsWith("../") || isAbsolute(file);
         return (pattern.startsWith("../") || !outside) && matches(file);
       })
       .map((file) => resolve(cwd, file));
@@ -182,7 +182,11 @@ async function runGroup(
         }
       }
     }
-    onProgress?.({ command, files: files.length, pattern, state, step });
+    try {
+      onProgress?.({ command, files: files.length, pattern, state, step });
+    } catch {
+      // A progress observer must not interrupt commands or start rollback early.
+    }
   }
   return failure;
 }

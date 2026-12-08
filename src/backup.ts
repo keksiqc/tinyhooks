@@ -150,44 +150,45 @@ async function runAndStage({
   });
 }
 
-async function restoreUnstaged(root: string, unstaged: string) {
-  try {
-    await applyPatch(root, unstaged);
-  } catch {
-    try {
-      await applyPatch(root, unstaged, true);
-    } catch (error) {
-      throw new Error(
-        "A merge conflict occurred, so tinyhooks did not restore your unstaged changes.",
-        { cause: error },
-      );
-    }
-  }
-}
-
 /** Roll back after a failure, or restore the unstaged changes. True when that worked. */
 async function recover(
   ok: boolean,
   { hidePaths, original, root, step, unstaged }: Workflow,
   indexSnapshot: IndexSnapshot,
 ) {
-  if (!ok) {
-    return step("Restoring to original state because of errors", async () => {
-      indexSnapshot.restore();
-      await checkoutTracked(root);
-      // The checkout empties `git add -N` files. The patch creates them again.
-      await removeIntentToAdd(root);
-      if (hasContent(original)) {
-        await applyPatch(root, original);
+  if (ok) {
+    if (hidePaths.length === 0) {
+      return true;
+    }
+    const restored = await step("Restoring unstaged changes for staged files", async () => {
+      if (hasContent(unstaged)) {
+        try {
+          await applyPatch(root, unstaged);
+        } catch (error) {
+          // A three-way apply can write the hidden edits into the real index.
+          throw new Error(
+            "Task changes overlap with unstaged edits. tinyhooks cannot safely keep both.",
+            {
+              cause: error,
+            },
+          );
+        }
       }
     });
+    if (restored) {
+      return true;
+    }
   }
-  if (hidePaths.length > 0) {
-    return step("Restoring unstaged changes for staged files", () =>
-      restoreUnstaged(root, unstaged),
-    );
-  }
-  return true;
+
+  return step("Restoring to original state because of errors", async () => {
+    indexSnapshot.restore();
+    await checkoutTracked(root);
+    // The checkout empties `git add -N` files. The patch creates them again.
+    await removeIntentToAdd(root);
+    if (hasContent(original)) {
+      await applyPatch(root, original);
+    }
+  });
 }
 
 /**

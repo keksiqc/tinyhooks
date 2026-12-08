@@ -184,20 +184,56 @@ process.exit(1);`,
     expect(existsSync(patchPaths(r).index)).toBe(true);
   });
 
-  it("keeps the patches when the unstaged changes cannot be restored", async () => {
+  it("keeps the patches when an overlap and rollback both fail", async () => {
     const r = repo({ "a.js": "one\ntwo\nthree\n" });
     r.write("a.js", "uno-x\ntwo\nthree\n");
     r.git("add", "a.js");
     r.write("a.js", "uno\ntwo\nthree\n");
 
-    const { promise, steps } = await work(r, () => r.write("a.js", "UNO-X\ntwo\nthree\n"));
+    const reported: Array<string> = [];
+    const { promise } = await work(r, () => r.write("a.js", "UNO-X\ntwo\nthree\n"), {
+      onProgress: ({ step, state }) => {
+        reported.push(step);
+        if (step === "Restoring unstaged changes for staged files" && state === "fail") {
+          writeFileSync(join(r.dir, ".git", "index.lock"), "other writer");
+        }
+      },
+    });
     const messages = (await errorsOf(promise)).map((error) => error.message);
 
-    expect(messages[0]).toContain("A merge conflict occurred");
-    expect(messages[1]).toContain(patchPaths(r).unstaged);
-    expect(existsSync(patchPaths(r).original)).toBe(true);
-    expect(existsSync(patchPaths(r).unstaged)).toBe(true);
-    expect(steps.map(({ step }) => step)).not.toContain("Cleaning up recovery files");
+    expect(messages[0]).toContain("overlap with unstaged edits");
+    expect(messages[1]).toContain("EEXIST");
+    expect(messages[2]).toContain(patchPaths(r).unstaged);
+    for (const path of Object.values(patchPaths(r))) {
+      expect(existsSync(path)).toBe(true);
+    }
+    expect(reported).not.toContain("Cleaning up recovery files");
+  });
+
+  it("rolls back using raw content even when the repo configures textconv", async () => {
+    const r = repo({
+      ".gitattributes": "notes.txt diff=preview\n",
+      "a.js": "one\n",
+      "notes.txt": "title\noriginal\n",
+      "preview.ts": `import { readFileSync } from "node:fs";
+process.stdout.write(readFileSync(process.argv[2]!, "utf8").split("\\n")[0]!);
+`,
+    });
+    r.git("config", "diff.preview.textconv", "node preview.ts");
+    r.write("a.js", "staged\n");
+    r.git("add", "a.js");
+    r.write("notes.txt", "title\nunstaged\n");
+    expect(r.git("diff", "--", "notes.txt")).toBe("");
+    const before = r.git("diff", "--no-textconv");
+
+    const { promise } = await work(r, () => {
+      throw new Error("task failed");
+    });
+    expect((await errorsOf(promise)).map((error) => error.message)).toEqual(["task failed"]);
+
+    expect(r.git("show", ":a.js")).toBe("staged\n");
+    expect(r.git("diff", "--no-textconv")).toBe(before);
+    expect(r.read("notes.txt")).toBe("title\nunstaged\n");
   });
 
   it("reports a cleanup failure next to the earlier errors", async () => {
