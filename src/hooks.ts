@@ -1,15 +1,18 @@
 // The hook scripts in the git hooks directory.
 import {
   chmodSync,
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import type { Dirent, Stats } from "node:fs";
 import { join } from "node:path";
 
 import { toCommandList } from "./config.ts";
@@ -46,14 +49,36 @@ function hookScript(binDir: string, command: Commands) {
   ].join("\n");
 }
 
-function hookOwnership(
-  path: string,
-  entry: Dirent | Stats | undefined = lstatSync(path, { throwIfNoEntry: false }),
-) {
-  if (!entry) {
-    return "missing";
+/**
+ * Who the hook at `path` belongs to. It opens the file once and judges what it opened, so the
+ * file cannot change between a check and the read. A link or anything but a file is foreign.
+ */
+function hookOwnership(path: string): "foreign" | "managed" | "missing" {
+  let fd: number;
+  try {
+    // Without O_NONBLOCK, opening a named pipe waits for a writer. Windows has neither.
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (!entry) {
+      return "missing";
+    }
+    // A dangling link, or a directory on Windows.
+    if (!entry.isFile()) {
+      return "foreign";
+    }
+    throw error;
   }
-  return entry.isFile() && readFileSync(path, "utf8").includes(MARKER) ? "managed" : "foreign";
+
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    const named = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    // The open followed a link when the name does not hold the file that was opened.
+    const direct = named?.isFile() && named.ino === opened.ino;
+    return direct && readFileSync(fd, "utf8").includes(MARKER) ? "managed" : "foreign";
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function writeManagedHook(path: string, script: string) {
@@ -96,7 +121,7 @@ export function removeManagedHooks(
 
   const entries = readdirSync(hooksDir, { withFileTypes: true }).map((entry) => {
     const path = join(hooksDir, entry.name);
-    return { name: entry.name, ownership: hookOwnership(path, entry), path };
+    return { name: entry.name, ownership: hookOwnership(path), path };
   });
   for (const { name, ownership, path } of entries) {
     if (ownership !== "managed" || keep(name)) {

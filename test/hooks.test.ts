@@ -226,6 +226,21 @@ describe("install", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32").each([
+    ["a dangling link", (path: string) => symlinkSync("nowhere", path)],
+    ["a directory", (path: string) => mkdirSync(path)],
+    ["a named pipe", (path: string) => execFileSync("mkfifo", [path])],
+  ])("leaves %s in place of a hook alone", async (_, create) => {
+    const r = repo({ "pre-commit": "echo a" });
+    create(hookPath(r, "pre-commit"));
+    const before = lstatSync(hookPath(r, "pre-commit"));
+
+    expect((await install({ cwd: r.dir })).skipped).toEqual(["pre-commit"]);
+    expect((await uninstall({ cwd: r.dir })).removed).toEqual([]);
+
+    expect(lstatSync(hookPath(r, "pre-commit")).ino).toBe(before.ino);
+  });
+
   it("removes managed hooks that are no longer configured", async () => {
     const r = repo({ "pre-commit": "echo a", "commit-msg": "echo b" });
     await install({ cwd: r.dir });
