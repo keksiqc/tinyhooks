@@ -10,7 +10,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("formatProgress", () => {
   it.each([
-    ["done", "√"],
+    ["done", "✓"],
     ["fail", "×"],
     ["skip", "↓"],
   ] as const)("marks a %s step", (state, symbol) => {
@@ -29,7 +29,7 @@ describe("formatProgress", () => {
       step: "Running",
     });
 
-    expect(plain(line)).toBe(`√ Running ≫ *.js - ${count} ≫ eslint`);
+    expect(plain(line)).toBe(`✓ Running ≫ *.js - ${count} ≫ eslint`);
   });
 });
 

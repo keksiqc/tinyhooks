@@ -373,19 +373,19 @@ describe("tinyhooks install / uninstall", () => {
 
     const installed = tiny(r);
     expect(installed.status).toBe(0);
-    expect(installed.stderr).toBe("√ Installed pre-commit\n");
+    expect(installed.stderr).toBe("✓ Installed pre-commit\n");
     expect(installed.stdout).toBe("");
     expect(existsSync(hook)).toBe(true);
 
     const removed = tiny(r, "uninstall");
     expect(removed.status).toBe(0);
-    expect(removed.stderr).toBe("√ Removed pre-commit\n");
+    expect(removed.stderr).toBe("✓ Removed pre-commit\n");
     expect(existsSync(hook)).toBe(false);
   });
 
   it("install warns when core.hooksPath points outside .git", () => {
     const r = repo({ ".tinyhooks.json": hooks({ "pre-commit": "echo hi" }) });
-    expect(tiny(r).stderr).toBe("√ Installed pre-commit\n");
+    expect(tiny(r).stderr).toBe("✓ Installed pre-commit\n");
     r.git("config", "core.hooksPath", ".husky/_");
     r.write(".husky/_/h", "# written by another tool\n");
 
@@ -394,7 +394,7 @@ describe("tinyhooks install / uninstall", () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toContain("core.hooksPath points outside .git");
     expect(result.stderr).toContain("git config --unset core.hooksPath");
-    expect(result.stderr).toContain("√ Installed pre-commit");
+    expect(result.stderr).toContain("✓ Installed pre-commit");
   });
 
   it("install only says where the hooks go when only tinyhooks writes to core.hooksPath", () => {
@@ -402,7 +402,7 @@ describe("tinyhooks install / uninstall", () => {
     r.git("config", "core.hooksPath", ".githooks-outside");
 
     expect(tiny(r).stderr).toBe(
-      "- core.hooksPath is set: hooks go to .githooks-outside instead of .git/hooks.\n√ Installed pre-commit\n",
+      "- core.hooksPath is set: hooks go to .githooks-outside instead of .git/hooks.\n✓ Installed pre-commit\n",
     );
   });
 
@@ -432,7 +432,7 @@ describe("tinyhooks install / uninstall", () => {
     const result = tiny(r, "install");
 
     expect(result.stderr).toBe(
-      "√ Removed pre-commit (no longer configured)\n" +
+      "✓ Removed pre-commit (no longer configured)\n" +
         "↓ Skipped pre-push because tinyhooks did not write the existing hook\n",
     );
   });
@@ -470,21 +470,21 @@ describe("tinyhooks --config", () => {
 
     const result = tiny(r, "install", "-c", "custom.json");
 
-    expect(result.stderr).toBe("√ Installed pre-push\n");
+    expect(result.stderr).toBe("✓ Installed pre-push\n");
     expect(existsSync(join(r.dir, ".git/hooks/pre-push"))).toBe(true);
   });
 
   it("works before the command too", () => {
     const r = repo({ "custom.json": custom });
 
-    expect(tiny(r, "--config", "custom.json", "install").stderr).toBe("√ Installed pre-push\n");
+    expect(tiny(r, "--config", "custom.json", "install").stderr).toBe("✓ Installed pre-push\n");
   });
 
   it("uninstall accepts it", () => {
     const r = repo({ "custom.json": custom });
     tiny(r, "install", "--config", "custom.json");
 
-    expect(tiny(r, "uninstall", "--config", "custom.json").stderr).toBe("√ Removed pre-push\n");
+    expect(tiny(r, "uninstall", "--config", "custom.json").stderr).toBe("✓ Removed pre-push\n");
   });
 
   it("reports a missing config file", () => {
