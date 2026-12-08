@@ -300,3 +300,24 @@ process.exit(1);`,
     expect(r.git("diff", "--cached", "--name-status").trim()).toBe("D\tb.js");
   });
 });
+
+describe("rollback with intent-to-add files", () => {
+  it.each([[[]], [["--unstaged"]]])("keeps their content with the flags %j", (flags) => {
+    const r = repo({
+      ".tinyhooks.json": JSON.stringify({ staged: { "*.js": "false" } }),
+      "a.js": "one\n",
+    });
+    r.write("a.js", "staged\n");
+    r.git("add", "a.js");
+    r.write("new.js", "precious\n");
+    r.git("add", "-N", "new.js");
+    const status = r.git("status", "--porcelain");
+
+    const result = tinyWith(r, {}, "staged", ...flags);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).not.toContain("kept these recovery files");
+    expect(r.read("new.js")).toBe("precious\n");
+    expect(r.git("status", "--porcelain")).toBe(status);
+  });
+});

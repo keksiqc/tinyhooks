@@ -11,12 +11,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
-import { install } from "../src/api.ts";
-import { runHook } from "../src/api.ts";
-import { uninstall } from "../src/api.ts";
-import { FAIL, FMT, linkCli, testRepo, testTempDir } from "./helpers.ts";
+import { install, runHook, uninstall } from "../src/api.ts";
+import { FAIL, FMT, linkCli, testRepo, testTempDir, tinyWith } from "./helpers.ts";
 import type { Repo } from "./helpers.ts";
 
 interface TestConfig {
@@ -478,4 +476,28 @@ describe("hooks that call staged", () => {
       expect(r.read("seen")).toBe("UNO\n");
     },
   );
+});
+
+const commitWithRc = (rc: string) => {
+  const r = testRepo({
+    ".tinyhooks.json": JSON.stringify({ hooks: { "pre-commit": 'echo "$FROM_RC" > seen' } }),
+  });
+  r.write("rc.sh", "FROM_RC=loaded\n");
+  expect(tinyWith(r, {}, "install").status).toBe(0);
+  vi.stubEnv("TINYHOOKS_RC", join(r.dir, rc).replaceAll("\\", "/"));
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  r.git("commit", "-q", "--allow-empty", "-m", "x");
+  return r.read("seen");
+};
+
+describe("TINYHOOKS_RC", () => {
+  it("is sourced by an installed hook", () => {
+    expect(commitWithRc("rc.sh")).toBe("loaded\n");
+  });
+
+  it("is ignored when the file does not exist", () => {
+    expect(commitWithRc("missing.sh")).toBe("\n");
+  });
 });

@@ -592,3 +592,162 @@ describe("end to end", () => {
     expect(r.git("show", "HEAD:a.js")).toBe("UNO\n");
   });
 });
+
+const selectionConfig = (command: string | Array<string> = "node fmt.js") =>
+  JSON.stringify({ staged: { "*.js": command } });
+
+const selectionRepo = (command?: string | Array<string>, files: Record<string, string> = {}) =>
+  testRepo({
+    ".tinyhooks.json": selectionConfig(command),
+    "a.js": "one\n",
+    "b.js": "two\n",
+    "fail.js": FAIL,
+    "fmt.js": FMT,
+    ...files,
+  });
+
+const commitFile = (r: Repo, path: string, content: string) => {
+  r.write(path, content);
+  r.git("add", path);
+  r.git("commit", "-q", "-m", path);
+};
+
+describe("staged --unstaged", () => {
+  it.each(["--unstaged", "-u"])("%s runs on modified and untracked files only", (flag) => {
+    const r = selectionRepo();
+    r.write("a.js", "staged\n");
+    r.git("add", "a.js");
+    r.write("b.js", "modified\n");
+    r.write("new.js", "untracked\n");
+
+    expect(tiny(r, "staged", flag).status).toBe(0);
+
+    expect(r.read("a.js")).toBe("staged\n");
+    expect(r.read("b.js")).toBe("MODIFIED\n");
+    expect(r.read("new.js")).toBe("UNTRACKED\n");
+    expect(r.git("diff", "--cached", "--name-only")).toBe("a.js\n");
+    expect(r.git("show", ":b.js")).toBe("two\n");
+  });
+
+  it("restores the files and the index when a command fails", () => {
+    const r = selectionRepo(["node fmt.js", "node fail.js"]);
+    r.write("a.js", "staged\n");
+    r.git("add", "a.js");
+    r.write("a.js", "staged then modified\n");
+    const status = r.git("status", "--porcelain");
+
+    expect(tiny(r, "staged", "--unstaged").status).toBe(1);
+
+    expect(r.read("a.js")).toBe("staged then modified\n");
+    expect(r.git("show", ":a.js")).toBe("staged\n");
+    expect(r.git("status", "--porcelain")).toBe(status);
+    expect(existsSync(join(r.dir, ".git", "tinyhooks.index"))).toBe(false);
+  });
+
+  it("recovers in a repository without tracked files", () => {
+    const r = testRepo();
+    r.write(".tinyhooks.json", selectionConfig("false"));
+    r.write("new.js", "untracked\n");
+
+    const result = tiny(r, "staged", "--unstaged");
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).not.toContain("kept these recovery files");
+    expect(existsSync(join(r.dir, ".git", "tinyhooks.index"))).toBe(false);
+  });
+
+  it("says so when there are no unstaged files", () => {
+    const result = tiny(selectionRepo(), "staged", "--unstaged");
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("- No unstaged files found.\n");
+  });
+});
+
+describe("staged --diff", () => {
+  it("runs on the files that differ between two refs and stages nothing", () => {
+    const r = selectionRepo();
+    r.git("switch", "-q", "-c", "feature");
+    commitFile(r, "a.js", "changed\n");
+
+    expect(tiny(r, "staged", "--diff", "main", "feature").status).toBe(0);
+
+    expect(r.read("a.js")).toBe("CHANGED\n");
+    expect(r.read("b.js")).toBe("two\n");
+    expect(r.git("diff", "--cached", "--name-only")).toBe("");
+  });
+
+  it("accepts one range", () => {
+    const r = selectionRepo();
+    r.git("switch", "-q", "-c", "feature");
+    commitFile(r, "b.js", "changed\n");
+
+    expect(tiny(r, "staged", "--diff", "main...HEAD").status).toBe(0);
+
+    expect(r.read("a.js")).toBe("one\n");
+    expect(r.read("b.js")).toBe("CHANGED\n");
+  });
+
+  it("compares the working tree with the index without a ref", () => {
+    const r = selectionRepo();
+    r.write("b.js", "modified\n");
+    r.write("new.js", "untracked\n");
+
+    expect(tiny(r, "staged", "--diff").status).toBe(0);
+
+    expect(r.read("b.js")).toBe("MODIFIED\n");
+    expect(r.read("new.js")).toBe("untracked\n");
+  });
+
+  it("leaves out files that the working tree no longer has", () => {
+    const r = selectionRepo();
+    commitFile(r, "gone.js", "here\n");
+    r.git("rm", "-q", "gone.js");
+    r.git("commit", "-q", "-m", "remove");
+
+    const result = tiny(r, "staged", "--diff", "HEAD~2", "HEAD~1");
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("- No changed files found.\n");
+  });
+
+  it("fails for a ref that does not exist", () => {
+    const result = tiny(selectionRepo(), "staged", "--diff", "nope");
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("nope");
+  });
+
+  it.each([
+    [["--diff", "a", "b", "c"], "Unused args: `c`"],
+    [["--diff", "--unstaged"], "Choose either --diff or --unstaged"],
+    [["main"], "Unused args: `main`"],
+  ])("rejects %j", (args, message) => {
+    const result = tiny(selectionRepo(), "staged", ...args);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+  });
+});
+
+describe("staged --quiet", () => {
+  it("hides the progress and the notices", () => {
+    const r = selectionRepo();
+
+    expect(tiny(r, "staged", "--quiet").stderr).toBe("");
+
+    r.write("a.js", "uno\n");
+    r.git("add", "a.js");
+    const result = tiny(r, "staged", "--quiet");
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+  });
+
+  it("still prints the failures", () => {
+    const r = selectionRepo("node fail.js");
+    r.write("a.js", "uno\n");
+    r.git("add", "a.js");
+
+    expect(tiny(r, "staged", "--quiet").stderr).toContain("node fail.js");
+  });
+});

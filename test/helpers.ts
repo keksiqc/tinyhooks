@@ -44,7 +44,7 @@ export function linkCli(dir: string): void {
 }
 
 /** Create an empty temp directory that is not a git repository. */
-function createTempDir(dirName = "work"): TempDir {
+export function createTempDir(dirName = "work"): TempDir {
   const root = mkdtempSync(join(tmpdir(), "tinyhooks-"));
   const dir = join(root, dirName);
   mkdirSync(dir, { recursive: true });
