@@ -233,7 +233,7 @@ pnpm test
 pnpm build
 ```
 
-The `pnpm install` command runs `prepare`, which installs the pre-commit hook of this repository. The hook formats and lints the staged files with `src/cli.ts`. The files in `src/` hold one concern each, and [`.agents/design.md`](./.agents/design.md) lists what a change must keep.
+The `pnpm install` command runs `prepare`, which installs the pre-commit hook of this repository. The hook formats and lints the staged files with `src/cli.ts`. The files in `src/` hold one concern each, and [`AGENTS.md`](./AGENTS.md) lists what a change must keep.
 
 CI uses the Unit Test workflow from [`sxzz/workflows`](https://github.com/sxzz/workflows). The file is `.github/workflows/ci.yml`. It runs on each push and pull request to `main`. It runs `pnpm run check` once on Linux. It runs `pnpm run build` and `pnpm run test` on Ubuntu and Windows.
 
