@@ -23,7 +23,8 @@ export function envWithBin(dir: string, env: NodeJS.ProcessEnv = process.env): N
 
 /**
  * Run `command` and resolve with its combined stdout and stderr. A non-zero exit rejects with
- * the output as the message. `env` is added to the environment of this process.
+ * the output as the message. `env` is added to the environment of this process. `signal` kills
+ * the command, and the promise still settles only after it has ended.
  */
 export function run(
   command: string,
@@ -46,7 +47,13 @@ export function run(
     child.stdout.setEncoding("utf8").on("data", collect);
     child.stderr.setEncoding("utf8").on("data", collect);
 
-    child.on("error", reject);
+    child.on("error", (error) => {
+      // An abort only sends the kill. Wait for `close`, which comes once the processes have let
+      // go of the output pipes, so the caller can touch the files they were using.
+      if (error.name !== "AbortError") {
+        reject(error);
+      }
+    });
     child.on("close", (code) => {
       if (code === 0) {
         resolvePromise(output);

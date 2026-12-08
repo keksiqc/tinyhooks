@@ -1,6 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 
 import { assert, describe, expect, it } from "vite-plus/test";
 
@@ -195,22 +194,23 @@ describe("outcomes", () => {
     expect(states).toEqual(["*.js done", "*.js fail", "*.js skip"]);
   });
 
-  it("stops a running command of another group with bail", async () => {
+  it("returns after bail only when the stopped command's processes are gone", async () => {
     const events: Array<Progress> = [];
-    const started = Date.now();
+    const { dir } = testTempDir();
 
     await expect(
       runCommandGroups(
         [
-          { commands: ["sleep 0.1; false"], files: ["x"], pattern: "fails" },
-          { commands: ["exec sleep 5 #"], files: ["x"], pattern: "slow" },
+          { commands: ["sleep 0.2; false"], files: ["x"], pattern: "fails" },
+          // The subshell outlives the shell that bail kills, and writes later.
+          { commands: ["(sleep 1; echo > late) & wait #"], files: ["x"], pattern: "slow" },
         ],
-        { bail: true, cwd: testTempDir().dir, onProgress: (event) => events.push(event) },
+        { bail: true, cwd: dir, onProgress: (event) => events.push(event) },
       ),
     ).rejects.toMatchObject({ code: "ECOMMAND" });
-    await sleep(0);
 
-    expect(Date.now() - started).toBeLessThan(4000);
+    // Written before the return, so nothing writes while the caller restores files.
+    expect(existsSync(join(dir, "late"))).toBe(true);
     expect(events.find(({ pattern }) => pattern === "slow")?.state).toBe("skip");
   });
 });
