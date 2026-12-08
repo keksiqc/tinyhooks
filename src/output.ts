@@ -4,7 +4,7 @@ import { styleText } from "node:util";
 import type { Failure, Progress } from "./staged.ts";
 
 const symbols = {
-  done: styleText("green", "√"),
+  done: styleText("green", "✓"),
   fail: styleText("red", "×"),
   info: styleText("cyan", "-"),
   skip: styleText("yellow", "↓"),
