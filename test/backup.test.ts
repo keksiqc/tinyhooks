@@ -4,10 +4,10 @@ import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { runWithBackup } from "../src/lib/backup.ts";
-import type { BackupOptions } from "../src/lib/backup.ts";
-import { createGit } from "../src/lib/git.ts";
-import type { Task } from "../src/lib/log.ts";
+import { runWithBackup } from "../src/backup.ts";
+import type { BackupOptions } from "../src/backup.ts";
+import { createGit } from "../src/git.ts";
+import type { Task } from "../src/progress.ts";
 import { FMT, tinyWith, testRepo } from "./helpers.ts";
 import type { Repo } from "./helpers.ts";
 

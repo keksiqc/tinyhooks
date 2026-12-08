@@ -4,8 +4,8 @@ import { PassThrough } from "node:stream";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { runStaged } from "../src/commands/staged.ts";
-import type { RunStagedOptions } from "../src/commands/staged.ts";
+import { runStaged } from "../src/api.ts";
+import type { RunStagedOptions } from "../src/api.ts";
 import { FAIL, FMT, MARK, RESET, testRepo, testTempDir } from "./helpers.ts";
 
 const repo = (files: Record<string, string>, options?: { dirName?: string }) =>

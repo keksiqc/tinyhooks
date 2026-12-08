@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { createMatcher } from "../src/lib/glob.ts";
+import { createMatcher } from "../src/glob.ts";
 
 const matches = (glob: string, file: string) => createMatcher(glob)(file);
 

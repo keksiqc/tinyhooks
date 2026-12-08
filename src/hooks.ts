@@ -1,3 +1,4 @@
+// The hook scripts in the git hooks directory.
 import {
   chmodSync,
   existsSync,
@@ -11,10 +12,9 @@ import {
 import type { Dirent, Stats } from "node:fs";
 import { join } from "node:path";
 
-import type { Commands } from "./config-shape.ts";
 import { toCommandList } from "./config.ts";
-import type { Config } from "./config.ts";
-import { errorCode } from "./errors.ts";
+import type { Commands, Config } from "./config.ts";
+import { errorCode } from "./exec.ts";
 
 const MARKER = "# tinyhooks: managed file, do not edit";
 const quote = (value: string) => `'${value.replaceAll("'", String.raw`'\''`)}'`;

@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { createGit } from "../src/lib/git.ts";
+import { createGit } from "../src/git.ts";
 import { testRepo } from "./helpers.ts";
 
 describe("snapshotIndex", () => {

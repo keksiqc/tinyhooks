@@ -2,8 +2,8 @@ import { Writable } from "node:stream";
 
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createRenderer, log } from "../src/lib/log.ts";
-import type { Task } from "../src/lib/log.ts";
+import { createRenderer, log } from "../src/progress.ts";
+import type { Task } from "../src/progress.ts";
 
 const HIDE_CURSOR = "\u001B[?25l";
 const SHOW_CURSOR = "\u001B[?25h";

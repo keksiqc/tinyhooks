@@ -1,12 +1,44 @@
+// Which files the staged step takes, which commands get them, and running those.
+import { existsSync } from "node:fs";
 import { isAbsolute, normalize, relative, resolve } from "node:path";
 
-import type { Commands } from "./config-shape.ts";
 import { toCommandList } from "./config.ts";
-import { errorMessage } from "./errors.ts";
-import { envWithBin, run } from "./exec.ts";
+import type { Commands } from "./config.ts";
+import { envWithBin, errorMessage, run } from "./exec.ts";
+import { toPosix } from "./git.ts";
+import type { Git, StagedFiles } from "./git.ts";
 import { createMatcher } from "./glob.ts";
-import type { Failure, Task } from "./log.ts";
-import { toPosix } from "./paths.ts";
+import type { Failure, Task } from "./progress.ts";
+
+/** Which files the commands get. Without `diff` or `unstaged` they are the staged files. */
+export interface FileSelection {
+  /** Run on the files of `git diff <refs>`, with zero to two refs. */
+  diff?: Array<string>;
+  /** Run on the files with changes that are not staged. */
+  unstaged?: boolean;
+}
+
+export interface Selected extends StagedFiles {
+  label: "changed" | "staged" | "unstaged";
+}
+
+export async function selectFiles(
+  git: Git,
+  root: string,
+  { diff, unstaged }: FileSelection,
+): Promise<Selected> {
+  if (diff && unstaged) {
+    throw new Error('Choose either "diff" or "unstaged", not both.');
+  }
+  if (!diff && !unstaged) {
+    return { ...(await git.stagedFiles()), label: "staged" };
+  }
+
+  const files = diff ? await git.diffFiles(diff) : await git.unstagedFiles();
+  // A diff between two commits can name files that the working tree no longer has.
+  const working = files.filter((file) => existsSync(resolve(root, file)));
+  return { changed: [], deleted: [], label: diff ? "changed" : "unstaged", working };
+}
 
 const PLATFORM_ARG_LENGTHS: Partial<Record<NodeJS.Platform, number>> = {
   darwin: 262_144,

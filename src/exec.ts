@@ -1,3 +1,4 @@
+// Child processes, and the helpers for what they throw.
 import { spawn } from "node:child_process";
 import { delimiter, dirname, join, resolve } from "node:path";
 
@@ -55,3 +56,12 @@ export function run(
     });
   });
 }
+
+export const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/** The `code` of a system error such as `ENOENT`. */
+export const errorCode = (error: unknown): string | undefined =>
+  error instanceof Error && "code" in error && typeof error.code === "string"
+    ? error.code
+    : undefined;

@@ -482,14 +482,14 @@ describe("tinyhooks --config", () => {
     const result = tiny(repo(), "install", "--config");
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("× Option `-c, --config <path>` needs a value");
+    expect(result.stderr).toContain("× Option '-c, --config <value>' argument missing");
   });
 
   it("rejects staged-only options on other commands", () => {
     const result = tiny(repo(), "install", "--bail");
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("× Unknown option `--bail`");
+    expect(result.stderr).toContain("× Unknown option '--bail'");
   });
 });
 
@@ -505,7 +505,7 @@ describe("tinyhooks usage", () => {
     const result = tiny(repo(), "staged", "--nope");
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("× Unknown option `--nope`");
+    expect(result.stderr).toContain("× Unknown option '--nope'");
   });
 
   it.each([[["--version"]], [["-v"]], [["uninstall", "--version"]]])(

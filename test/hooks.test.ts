@@ -13,9 +13,9 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { install } from "../src/commands/install.ts";
-import { runHook } from "../src/commands/run.ts";
-import { uninstall } from "../src/commands/uninstall.ts";
+import { install } from "../src/api.ts";
+import { runHook } from "../src/api.ts";
+import { uninstall } from "../src/api.ts";
 import { FAIL, FMT, linkCli, testRepo, testTempDir } from "./helpers.ts";
 import type { Repo } from "./helpers.ts";
 

@@ -1,10 +1,28 @@
-import { constants, copyFileSync, existsSync, renameSync, rmSync } from "node:fs";
-import { normalize, resolve } from "node:path";
+// Git, and the paths it prints.
+import { constants, copyFileSync, existsSync, renameSync, realpathSync, rmSync } from "node:fs";
+import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 
-import { errorMessage } from "./errors.ts";
-import { run } from "./exec.ts";
+import { errorMessage, run } from "./exec.ts";
 import type { RunOptions } from "./exec.ts";
-import { isInside, realPath } from "./paths.ts";
+
+/** The real path of `path`. A part that does not exist yet keeps its name. */
+export function realPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    const parent = dirname(path);
+    return parent === path ? path : resolve(realPath(parent), basename(path));
+  }
+}
+
+/** Whether `child` is `parent` or below it. */
+export const isInside = (parent: string, child: string): boolean => {
+  const path = relative(parent, child);
+  return path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+};
+
+/** The path with forward slashes, as git and the glob matcher write it. */
+export const toPosix = (path: string): string => path.replaceAll("\\", "/");
 
 const APPLY_ARGS = ["-v", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
 const DIFF_ARGS = [

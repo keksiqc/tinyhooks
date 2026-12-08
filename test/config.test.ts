@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { VALID_HOOKS } from "../src/lib/config-shape.ts";
-import { loadConfig, resolveSettings } from "../src/lib/config.ts";
+import { VALID_HOOKS } from "../src/config.ts";
+import { loadConfig, resolveSettings } from "../src/config.ts";
 import { testRepo as repo } from "./helpers.ts";
 
 const json = (value: unknown) => JSON.stringify(value);

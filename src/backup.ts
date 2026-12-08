@@ -1,9 +1,11 @@
+// Snapshot before the staged commands run, and restore after. Losing user changes is the
+// failure this file exists to prevent.
 import { existsSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
-import { errorCode } from "./errors.ts";
+import { errorCode } from "./exec.ts";
 import type { Git, IndexSnapshot } from "./git.ts";
-import type { Task } from "./log.ts";
+import type { Task } from "./progress.ts";
 
 const hasContent = (path: string) => existsSync(path) && statSync(path).size > 0;
 const listPaths = (paths: Array<string>) => paths.map((path) => `  ${path}`).join("\n");

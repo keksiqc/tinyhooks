@@ -1,3 +1,4 @@
+// Everything that goes to the terminal.
 import { clearScreenDown, cursorTo, moveCursor } from "node:readline";
 import { stripVTControlCharacters, styleText } from "node:util";
 

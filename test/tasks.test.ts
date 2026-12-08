@@ -5,15 +5,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { assert, describe, expect, it } from "vite-plus/test";
 
-import { createRenderer } from "../src/lib/log.ts";
-import type { Task } from "../src/lib/log.ts";
-import {
-  CommandError,
-  chunkFiles,
-  createCommandGroups,
-  runCommandGroups,
-} from "../src/lib/tasks.ts";
-import type { CommandGroup, CommandTask } from "../src/lib/tasks.ts";
+import { createRenderer } from "../src/progress.ts";
+import type { Task } from "../src/progress.ts";
+import { CommandError, chunkFiles, createCommandGroups, runCommandGroups } from "../src/staged.ts";
+import type { CommandGroup, CommandTask } from "../src/staged.ts";
 import { testTempDir } from "./helpers.ts";
 
 describe("chunkFiles", () => {

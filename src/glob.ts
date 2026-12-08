@@ -1,3 +1,4 @@
+// The glob patterns of the `staged` key.
 const escapeChar = (char: string) => char.replaceAll(/[\\^$.*+?()[\]{}|/]/gu, String.raw`\$&`);
 const escapeClassChar = (char: string) => (char === "-" ? String.raw`\-` : escapeChar(char));
 
