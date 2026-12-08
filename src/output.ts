@@ -1,21 +1,7 @@
-// Everything that goes to the terminal, one line at a time.
+// Everything that goes to the terminal, one line at a time. Only `cli.ts` imports it.
 import { styleText } from "node:util";
 
-/** A finished step of the staged run, or a finished command of one pattern. */
-export interface Progress {
-  command?: string;
-  files?: number;
-  pattern?: string;
-  state: "done" | "fail" | "skip";
-  step: string;
-}
-
-/** One failed command: the glob pattern, the command and its output. */
-export interface Failure {
-  command: string;
-  message: string;
-  pattern: string;
-}
+import type { Failure, Progress } from "./staged.ts";
 
 const symbols = {
   done: styleText("green", "√"),

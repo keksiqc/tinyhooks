@@ -9,7 +9,7 @@ import { install, runHook, runStaged, uninstall } from "./api.ts";
 import type { InstallResult } from "./api.ts";
 import { loadConfig, resolveSettings } from "./config.ts";
 import { errorCode, errorMessage } from "./exec.ts";
-import { log } from "./progress.ts";
+import { log } from "./output.ts";
 import { isCommandError } from "./staged.ts";
 
 const GLOBAL_OPTIONS = {

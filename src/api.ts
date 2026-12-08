@@ -9,9 +9,8 @@ import type { Commands, StagedSettings } from "./config.ts";
 import { envWithBin } from "./exec.ts";
 import { hooksInfo, realPath, repoPaths, toplevel, toPosix } from "./git.ts";
 import { commandScript, installManagedHooks, removeManagedHooks } from "./hooks.ts";
-import type { Progress } from "./progress.ts";
 import { createCommandGroups, runCommandGroups, selectFiles } from "./staged.ts";
-import type { FileSelection } from "./staged.ts";
+import type { FileSelection, Progress } from "./staged.ts";
 
 export interface InstallResult {
   external: boolean;

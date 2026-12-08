@@ -15,7 +15,7 @@ import {
   writePatch,
 } from "./git.ts";
 import type { IndexSnapshot } from "./git.ts";
-import type { Progress } from "./progress.ts";
+import type { Progress } from "./staged.ts";
 
 const hasContent = (path: string) => existsSync(path) && statSync(path).size > 0;
 const listPaths = (paths: Array<string>) => paths.map((path) => `  ${path}`).join("\n");

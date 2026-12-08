@@ -7,7 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { runWithBackup } from "../src/backup.ts";
 import type { BackupOptions } from "../src/backup.ts";
 import { stagedFiles } from "../src/git.ts";
-import type { Progress } from "../src/progress.ts";
+import type { Progress } from "../src/staged.ts";
 import { FMT, tinyWith, testRepo } from "./helpers.ts";
 import type { Repo } from "./helpers.ts";
 

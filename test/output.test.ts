@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { formatFailures, formatProgress, log } from "../src/progress.ts";
+import { formatFailures, formatProgress, log } from "../src/output.ts";
 
 const plain = stripVTControlCharacters;
 

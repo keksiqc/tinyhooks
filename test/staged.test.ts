@@ -5,14 +5,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { assert, describe, expect, it } from "vite-plus/test";
 
 import { envWithBin } from "../src/exec.ts";
-import type { Progress } from "../src/progress.ts";
 import {
   chunkFiles,
   createCommandGroups,
   isCommandError,
   runCommandGroups,
 } from "../src/staged.ts";
-import type { RunGroupsOptions } from "../src/staged.ts";
+import type { Progress, RunGroupsOptions } from "../src/staged.ts";
 import { testTempDir } from "./helpers.ts";
 
 describe("chunkFiles", () => {

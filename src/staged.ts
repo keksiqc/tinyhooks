@@ -8,7 +8,6 @@ import { codedError, errorCode, errorMessage, run } from "./exec.ts";
 import { diffFiles, stagedFiles, toPosix, unstagedFiles } from "./git.ts";
 import type { StagedFiles } from "./git.ts";
 import { createMatcher } from "./glob.ts";
-import type { Failure, Progress } from "./progress.ts";
 
 /** Which files the commands get. Without `diff` or `unstaged` they are the staged files. */
 export interface FileSelection {
@@ -88,6 +87,22 @@ export function chunkFiles(
   }
 
   return chunks;
+}
+
+/** A finished step of the staged run, or a finished command of one pattern. */
+export interface Progress {
+  command?: string;
+  files?: number;
+  pattern?: string;
+  state: "done" | "fail" | "skip";
+  step: string;
+}
+
+/** One failed command: the glob pattern, the command and its output. */
+export interface Failure {
+  command: string;
+  message: string;
+  pattern: string;
 }
 
 export interface CommandGroup {
