@@ -1,6 +1,6 @@
 {
   "name": "tinyhooks",
-  "version": "0.9.0",
+  "version": "0.8.0",
   "description": "A tiny, zero-dependency Git hooks manager with a staged-file runner",
   "keywords": [
     "git",
@@ -34,13 +34,11 @@
   },
   "scripts": {
     "build": "vp pack",
-    "check": "vp check",
-    "fmt": "vp fmt",
-    "lint": "vp lint",
+    "lint": "vp check",
     "lint:fix": "vp check --fix",
     "test": "vp test run",
     "bench": "node bench/running-time.ts && node bench/size.ts",
-    "release": "pnpm run check && pnpm run test && bumpp",
+    "release": "vp check && vp test && bumpp",
     "prepare": "node src/cli.ts install",
     "prepack": "vp pack"
   },
