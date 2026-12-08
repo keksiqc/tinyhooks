@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -21,11 +22,15 @@ import type { Repo } from "./helpers.ts";
 
 const repo = (files: Record<string, string>) => testRepo({ "fmt.js": FMT, ...files });
 
-const patchPaths = (r: Repo) => ({
-  original: join(r.dir, ".git", "tinyhooks.patch"),
-  unstaged: join(r.dir, ".git", "tinyhooks_partial.patch"),
-  index: join(r.dir, ".git", "tinyhooks.index"),
-});
+function patchPaths(r: Repo) {
+  // Git reports the full path even when the Windows temp folder uses an 8.3 name.
+  const gitDir = realpathSync.native(join(r.dir, ".git"));
+  return {
+    original: join(gitDir, "tinyhooks.patch"),
+    unstaged: join(gitDir, "tinyhooks_partial.patch"),
+    index: join(gitDir, "tinyhooks.index"),
+  };
+}
 
 async function work(
   r: Repo,
