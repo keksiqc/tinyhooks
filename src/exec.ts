@@ -6,6 +6,7 @@ export interface RunOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   signal?: AbortSignal;
+  stdoutOnly?: boolean;
 }
 
 /** A copy of `env` with every `node_modules/.bin` from `dir` up to the root first on PATH. */
@@ -22,19 +23,19 @@ export function envWithBin(dir: string, env: NodeJS.ProcessEnv = process.env): N
 }
 
 /**
- * Run `command` and resolve with its combined stdout and stderr. A non-zero exit rejects with
- * the output as the message. `env` is added to the environment of this process. `signal` kills
+ * Run `command` and resolve with its combined output (or stdout only). A non-zero exit
+ * rejects with diagnostics as the message. `env` replaces the inherited environment when supplied. `signal` kills
  * the command, and the promise still settles only after it has ended.
  */
 export function run(
   command: string,
   args: Array<string> = [],
-  { cwd = process.cwd(), env, signal }: RunOptions = {},
+  { cwd = process.cwd(), env = process.env, signal, stdoutOnly = false }: RunOptions = {},
 ): Promise<string> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(command, args, {
       cwd,
-      env: { ...process.env, ...env },
+      env,
       signal,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
@@ -44,7 +45,14 @@ export function run(
     const collect = (data: string) => {
       output += data;
     };
-    child.stdout.setEncoding("utf8").on("data", collect);
+    let stdout = "";
+    child.stdout.setEncoding("utf8").on("data", (data: string) => {
+      if (stdoutOnly) {
+        stdout += data;
+      } else {
+        collect(data);
+      }
+    });
     child.stderr.setEncoding("utf8").on("data", collect);
 
     child.on("error", (error) => {
@@ -56,9 +64,9 @@ export function run(
     });
     child.on("close", (code) => {
       if (code === 0) {
-        resolvePromise(output);
+        resolvePromise(stdoutOnly ? stdout : output);
       } else {
-        reject(new Error(output.trim() || `${command} exited with code ${code}`));
+        reject(new Error(output.trim() || stdout.trim() || `${command} exited with code ${code}`));
       }
     });
   });

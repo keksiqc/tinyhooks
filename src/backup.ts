@@ -15,7 +15,7 @@ import {
   wouldChange,
   writePatch,
 } from "./git.ts";
-import type { IndexSnapshot } from "./git.ts";
+import type { GitRepository, IndexSnapshot } from "./git.ts";
 import { notifyProgress } from "./staged.ts";
 import type { ProgressObserver } from "./staged.ts";
 
@@ -25,12 +25,10 @@ const listPaths = (paths: Array<string>) => paths.map((path) => `  ${path}`).joi
 export interface BackupOptions {
   allowEmpty?: boolean;
   execute: () => Promise<void>;
-  gitDir: string;
   hidePaths: Array<string>;
   onProgress?: ProgressObserver;
   restagePaths?: Array<string>;
-  /** The top of the working tree. */
-  root: string;
+  repo: GitRepository;
 }
 
 interface Workflow extends Omit<BackupOptions, "onProgress"> {
@@ -94,14 +92,14 @@ function removeBackups(backups: Array<string>) {
 }
 
 async function prepareBackups(
-  { errors, original, root, snapshot, step }: Workflow,
+  { errors, original, repo, snapshot, step }: Workflow,
   backups: Array<string>,
 ): Promise<IndexSnapshot | undefined> {
   let indexSnapshot: IndexSnapshot | undefined;
   const prepared = await step("Preparing tinyhooks", async () => {
     // The exclusive copy also prevents overlapping runs from writing the same patches.
-    indexSnapshot = await snapshotIndex(root, snapshot);
-    await writePatch(root, original);
+    indexSnapshot = await snapshotIndex(repo, snapshot);
+    await writePatch(repo, original);
   });
   if (prepared) {
     return indexSnapshot;
@@ -123,15 +121,15 @@ async function runAndStage({
   execute,
   hidePaths,
   restagePaths,
-  root,
+  repo,
   step,
   unstaged,
 }: Workflow) {
   let ok = true;
   if (hidePaths.length > 0) {
     ok = await step("Backing up unstaged changes for staged files", async () => {
-      await writePatch(root, unstaged, hidePaths);
-      await checkout(root, hidePaths);
+      await writePatch(repo, unstaged, hidePaths);
+      await checkout(repo, hidePaths);
     });
   }
   // The commands report their own progress.
@@ -141,17 +139,17 @@ async function runAndStage({
   }
 
   return step("Applying modifications from tasks", async () => {
-    if (!allowEmpty && !(await wouldChange(root, restagePaths))) {
+    if (!allowEmpty && !(await wouldChange(repo, restagePaths))) {
       throw codedError("EEMPTYCOMMIT", "The commit would be empty.");
     }
-    await stage(root, restagePaths);
+    await stage(repo, restagePaths);
   });
 }
 
 /** Roll back after a failure, or restore the unstaged changes. True when that worked. */
 async function recover(
   ok: boolean,
-  { hidePaths, original, root, step, unstaged }: Workflow,
+  { hidePaths, original, repo, step, unstaged }: Workflow,
   indexSnapshot: IndexSnapshot,
 ) {
   if (ok) {
@@ -161,7 +159,7 @@ async function recover(
     const restored = await step("Restoring unstaged changes for staged files", async () => {
       if (hasContent(unstaged)) {
         try {
-          await applyPatch(root, unstaged);
+          await applyPatch(repo, unstaged);
         } catch (error) {
           // A three-way apply can write the hidden edits into the real index.
           throw codedError(
@@ -179,11 +177,11 @@ async function recover(
 
   return step("Restoring to original state because of errors", async () => {
     indexSnapshot.restore();
-    await checkoutTracked(root);
+    await checkoutTracked(repo);
     // The checkout empties `git add -N` files. The patch creates them again.
-    await removeIntentToAdd(root);
+    await removeIntentToAdd(repo);
     if (hasContent(original)) {
-      await applyPatch(root, original);
+      await applyPatch(repo, original);
     }
   });
 }
@@ -201,13 +199,13 @@ async function recover(
  * error per failed step.
  */
 export async function runWithBackup({ onProgress, ...options }: BackupOptions): Promise<void> {
-  const original = join(options.gitDir, "tinyhooks.patch");
-  const unstaged = join(options.gitDir, "tinyhooks_partial.patch");
-  const snapshot = join(options.gitDir, "tinyhooks.index");
+  const original = join(options.repo.gitDir, "tinyhooks.patch");
+  const unstaged = join(options.repo.gitDir, "tinyhooks_partial.patch");
+  const snapshot = join(options.repo.gitDir, "tinyhooks.index");
   const backups = [original, unstaged, snapshot];
 
   assertNoLeftovers(backups);
-  await assertCheckoutSafe(options.root, options.hidePaths);
+  await assertCheckoutSafe(options.repo, options.hidePaths);
 
   const errors: Array<unknown> = [];
   const workflow: Workflow = {

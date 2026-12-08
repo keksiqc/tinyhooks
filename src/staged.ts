@@ -6,7 +6,7 @@ import { toCommandList } from "./config.ts";
 import type { Commands } from "./config.ts";
 import { codedError, errorCode, errorMessage, run } from "./exec.ts";
 import { diffFiles, stagedFiles, toPosix, unstagedFiles } from "./git.ts";
-import type { StagedFiles } from "./git.ts";
+import type { GitRepository, StagedFiles } from "./git.ts";
 import { createMatcher } from "./glob.ts";
 
 /** Which files the commands get. Without `diff` or `unstaged` they are the staged files. */
@@ -22,19 +22,19 @@ export interface Selected extends StagedFiles {
 }
 
 export async function selectFiles(
-  root: string,
+  repo: GitRepository,
   { diff, unstaged }: FileSelection,
 ): Promise<Selected> {
   if (diff && unstaged) {
     throw new Error('Choose either "diff" or "unstaged", not both.');
   }
   if (!diff && !unstaged) {
-    return { ...(await stagedFiles(root)), label: "staged" };
+    return { ...(await stagedFiles(repo)), label: "staged" };
   }
 
-  const files = diff ? await diffFiles(root, diff) : await unstagedFiles(root);
+  const files = diff ? await diffFiles(repo, diff) : await unstagedFiles(repo);
   // A diff between two commits can name files that the working tree no longer has.
-  const working = files.filter((file) => existsSync(resolve(root, file)));
+  const working = files.filter((file) => existsSync(resolve(repo.root, file)));
   return { changed: [], deleted: [], label: diff ? "changed" : "unstaged", working };
 }
 
