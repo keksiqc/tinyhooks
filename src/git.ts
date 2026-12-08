@@ -1,5 +1,14 @@
 // Git, and the paths it prints.
-import { constants, copyFileSync, existsSync, renameSync, realpathSync, rmSync } from "node:fs";
+import {
+  constants,
+  copyFileSync,
+  existsSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 
 import { codedError, errorMessage, run } from "./exec.ts";
@@ -156,10 +165,25 @@ async function indexPath(cwd: string): Promise<string> {
   return realPath(resolve(cwd, path.replace(/\r?\n$/u, "")));
 }
 
+/**
+ * Copy an index file and keep its time. Git reads a file's content only when the file is not
+ * older than the index, so a copy with a newer time would hide a same-size edit.
+ */
+function copyIndex(from: string, to: string, flags?: number): void {
+  const { atime, mtimeMs } = statSync(from);
+  copyFileSync(from, to, flags);
+  try {
+    utimesSync(to, atime, Math.floor(mtimeMs / 1000));
+  } catch (error) {
+    rmSync(to, { force: true });
+    throw error;
+  }
+}
+
 /** Replace the index through Git's lock file, leaving any other writer's lock alone. */
 function restoreIndex(snapshot: string, index: string): void {
   const lock = `${index}.lock`;
-  copyFileSync(snapshot, lock, constants.COPYFILE_EXCL);
+  copyIndex(snapshot, lock, constants.COPYFILE_EXCL);
   try {
     renameSync(lock, index);
   } catch (error) {
@@ -175,7 +199,7 @@ function restoreIndex(snapshot: string, index: string): void {
  */
 export async function snapshotIndex(cwd: string, path: string): Promise<IndexSnapshot> {
   const index = await indexPath(cwd);
-  copyFileSync(index, path, constants.COPYFILE_EXCL);
+  copyIndex(index, path, constants.COPYFILE_EXCL);
   try {
     const env = { GIT_INDEX_FILE: path };
     const shared = await git(cwd, ["rev-parse", "--shared-index-path"], env);
@@ -202,7 +226,7 @@ export async function wouldChange(cwd: string, paths: Array<string>): Promise<bo
   const env = { GIT_INDEX_FILE: copy };
   try {
     if (existsSync(index)) {
-      copyFileSync(index, copy);
+      copyIndex(index, copy);
     }
     if (paths.length > 0) {
       await git(cwd, ["add", "-A", "--", ...paths], env);

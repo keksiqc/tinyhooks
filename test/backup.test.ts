@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -319,5 +319,50 @@ describe("rollback with intent-to-add files", () => {
     expect(result.stderr).not.toContain("kept these recovery files");
     expect(r.read("new.js")).toBe("precious\n");
     expect(r.git("status", "--porcelain")).toBe(status);
+  });
+});
+
+// Git trusts a file whose size and time match the index, unless the file is as new as the index.
+// These tests give every write the same time, as a command in the same second as `git add` would.
+describe("a same-size edit in the same second as staging", () => {
+  const THEN = new Date("2020-01-01T00:00:00Z");
+
+  function setup() {
+    const r = repo({ "a.js": "x\n" });
+    const put = (content: string) => {
+      r.write("a.js", content);
+      utimesSync(join(r.dir, "a.js"), THEN, THEN);
+    };
+    const stageThen = (content: string) => {
+      put(content);
+      r.git("add", "a.js");
+      utimesSync(join(r.dir, ".git", "index"), THEN, THEN);
+    };
+    r.git("config", "core.trustctime", "false");
+    stageThen("x\n");
+    stageThen("y\n");
+    return { put, r };
+  }
+
+  it("still counts for the empty commit check", async () => {
+    const { put, r } = setup();
+
+    const { promise } = await work(r, () => put("x\n"));
+
+    expect((await errorsOf(promise))[0]!.message).toContain("The commit would be empty");
+    expect(r.git("show", ":a.js")).toBe("y\n");
+  });
+
+  it("is rolled back after a failure", async () => {
+    const { put, r } = setup();
+
+    const { promise } = await work(r, () => {
+      put("z\n");
+      throw new Error("task failed");
+    });
+    await errorsOf(promise);
+
+    expect(r.read("a.js")).toBe("y\n");
+    expect(r.git("show", ":a.js")).toBe("y\n");
   });
 });
