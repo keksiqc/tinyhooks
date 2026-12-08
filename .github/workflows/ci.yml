@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   ci:
-    uses: sxzz/workflows/.github/workflows/unit-test.yml@vp
+    uses: sxzz/workflows/.github/workflows/unit-test.yml@4d3c80c383387a7b0679c0dc761466032a15cd48 # vp
 
   # coverage:
   #   uses: sxzz/workflows/.github/workflows/coverage.yml@vp
