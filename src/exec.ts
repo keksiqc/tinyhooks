@@ -57,6 +57,12 @@ export function run(
   });
 }
 
+/** What a caller can tell apart: a failed command, an emptied commit, no repository. */
+export type ErrorCode = "ECOMMAND" | "EEMPTYCOMMIT" | "ENOTGIT";
+
+export const codedError = (code: ErrorCode, message: string, cause?: unknown): Error =>
+  Object.assign(new Error(message, { cause }), { code });
+
 export const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 

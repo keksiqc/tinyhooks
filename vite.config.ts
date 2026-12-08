@@ -15,7 +15,7 @@ export default defineConfig({
     overrides: [
       {
         // The benchmarks report to the terminal.
-        files: ["bench/**", "scripts/**"],
+        files: ["bench/**"],
         rules: { "no-console": "off" },
       },
     ],

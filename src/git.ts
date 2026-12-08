@@ -2,7 +2,7 @@
 import { constants, copyFileSync, existsSync, renameSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 
-import { errorMessage, run } from "./exec.ts";
+import { codedError, errorMessage, run } from "./exec.ts";
 
 /** The real path of `path`. A part that does not exist yet keeps its name. */
 export function realPath(path: string): string {
@@ -44,11 +44,6 @@ export interface StagedFiles {
   changed: Array<string>;
   deleted: Array<string>;
   working: Array<string>;
-}
-
-/** Thrown when a command needs a git repository and the directory is not inside one. */
-export class NotGitRepositoryError extends Error {
-  override name = "NotGitRepositoryError";
 }
 
 /** Run git in `cwd` and give its output. */
@@ -130,7 +125,7 @@ export async function hooksInfo(cwd: string): Promise<{ dir: string; external: b
     return { dir, external: !isInside(realPath(resolve(cwd, common)), realPath(dir)) };
   } catch (error) {
     if (/not a git repository/iu.test(errorMessage(error))) {
-      throw new NotGitRepositoryError(`Not a git repository: ${cwd}`, { cause: error });
+      throw codedError("ENOTGIT", `Not a git repository: ${cwd}`, error);
     }
     throw error;
   }

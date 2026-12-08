@@ -6,7 +6,12 @@ import { assert, describe, expect, it } from "vite-plus/test";
 
 import { envWithBin } from "../src/exec.ts";
 import type { Progress } from "../src/progress.ts";
-import { CommandError, chunkFiles, createCommandGroups, runCommandGroups } from "../src/staged.ts";
+import {
+  chunkFiles,
+  createCommandGroups,
+  isCommandError,
+  runCommandGroups,
+} from "../src/staged.ts";
 import type { RunGroupsOptions } from "../src/staged.ts";
 import { testTempDir } from "./helpers.ts";
 
@@ -170,7 +175,7 @@ async function outcomes(options: Partial<RunGroupsOptions>) {
   } catch (error_) {
     error = error_;
   }
-  assert(error instanceof CommandError);
+  assert(isCommandError(error));
   return { error, states: events.map(({ pattern, state }) => `${pattern} ${state}`) };
 }
 
@@ -203,7 +208,7 @@ describe("outcomes", () => {
         ],
         { bail: true, cwd: testTempDir().dir, onProgress: (event) => events.push(event) },
       ),
-    ).rejects.toThrow(CommandError);
+    ).rejects.toMatchObject({ code: "ECOMMAND" });
     await sleep(0);
 
     expect(Date.now() - started).toBeLessThan(4000);

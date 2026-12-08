@@ -40,97 +40,11 @@ export interface StagedSettings {
   restage: boolean;
 }
 
-export const STAGED_OPTIONS: Record<
-  keyof StagedSettings,
-  { default: boolean; description: string }
-> = {
-  allowEmpty: {
-    default: false,
-    description: "Allow a commit that becomes empty after running staged tasks.",
-  },
-  bail: {
-    default: false,
-    description: "Stop running staged tasks after the first command fails.",
-  },
-  parallel: {
-    default: true,
-    description: "Run tasks for different staged patterns concurrently.",
-  },
-  restage: {
-    default: true,
-    description: "Stage the changes made by staged tasks.",
-  },
-};
-
-const NON_BLANK = /\S/u;
-export const MIN_COMMANDS = 1;
-
-export const isNonBlankString = (value: Json): value is string =>
-  typeof value === "string" && NON_BLANK.test(value);
-
-const command = { pattern: NON_BLANK.source, type: "string" };
-const commandList = { $ref: "#/$defs/commandList" };
-
-const optionProperties: Record<string, { description: string; type: string }> = Object.fromEntries(
-  Object.entries(STAGED_OPTIONS).map(([name, option]) => [
-    name,
-    { description: option.description, type: typeof option.default },
-  ]),
-);
-
-interface ConfigShape {
-  $defs: object;
-  additionalProperties: boolean;
-  properties: {
-    $schema: object;
-    hooks: object;
-    options: {
-      additionalProperties: boolean;
-      properties: Record<string, { anyOf?: Array<object>; description: string; type?: string }>;
-      type: string;
-    };
-    staged: object;
-  };
-  type: string;
-}
-
-/** Configuration shape shared by runtime validation and editor schema generation. */
-export const CONFIG_SHAPE: ConfigShape = {
-  $defs: {
-    commandList: {
-      anyOf: [command, { items: command, minItems: MIN_COMMANDS, type: "array" }],
-    },
-  },
-  additionalProperties: false,
-  properties: {
-    $schema: { ...command, description: "Schema path or URL for editor validation." },
-    hooks: {
-      additionalProperties: false,
-      description: "Commands to run for each Git hook.",
-      properties: Object.fromEntries(VALID_HOOKS.map((name) => [name, commandList])),
-      type: "object",
-    },
-    options: {
-      additionalProperties: false,
-      properties: {
-        ...optionProperties,
-        preserveUnused: {
-          anyOf: [{ type: "boolean" }, { items: { enum: VALID_HOOKS }, type: "array" }],
-          description: "Keep all unused managed hooks, or keep the listed hooks.",
-        },
-      },
-      type: "object",
-    },
-    staged: {
-      additionalProperties: commandList,
-      description:
-        "Commands to run on staged files matching each glob. tinyhooks checks glob syntax when loading the configuration.",
-      minProperties: 1,
-      propertyNames: { minLength: 1 },
-      type: "object",
-    },
-  },
-  type: "object",
+const DEFAULT_SETTINGS: StagedSettings = {
+  allowEmpty: false,
+  bail: false,
+  parallel: true,
+  restage: true,
 };
 
 /** A configuration as `loadConfig` returns it. */
@@ -141,7 +55,7 @@ export interface Config {
   staged?: Record<string, Commands>;
 }
 
-/** The JSON a user writes. */
+/** The JSON a user writes. `schema.json` describes the same shape for editors. */
 interface RawConfig {
   $schema?: string;
   hooks?: Config["hooks"];
@@ -159,16 +73,6 @@ interface Source {
   raw: Json;
 }
 
-interface Report {
-  problems: Array<string>;
-  unknownHook: boolean;
-}
-
-export const isHookName = (name: string): name is HookName =>
-  VALID_HOOKS.some((hook) => hook === name);
-
-export const formatValidHooks = (): string => `Valid hooks: ${VALID_HOOKS.join(", ")}`;
-
 const CONFIG_NAME = "tinyhooks";
 const PACKAGE_FILE = "package.json";
 const CONFIG_FILES = [
@@ -180,6 +84,15 @@ const CONFIG_FILES = [
   ".config/tinyhooks.json",
 ];
 
+export const isHookName = (name: string): name is HookName =>
+  VALID_HOOKS.some((hook) => hook === name);
+
+export const formatValidHooks = (): string => `Valid hooks: ${VALID_HOOKS.join(", ")}`;
+
+/** A hook or `staged` entry holds one command or a list of commands. This gives the list. */
+export const toCommandList = (command: Commands): Array<string> =>
+  Array.isArray(command) ? command : [command];
+
 /**
  * The value of every setting. Each layer, from the first to the last, overrides the one before
  * it, and the defaults come first. A layer skips a setting that is `undefined`.
@@ -188,7 +101,7 @@ export function resolveSettings(
   ...layers: Array<Partial<StagedSettings> | undefined>
 ): StagedSettings {
   const pick = (name: keyof StagedSettings) =>
-    layers.findLast((layer) => layer?.[name] !== undefined)?.[name] ?? STAGED_OPTIONS[name].default;
+    layers.findLast((layer) => layer?.[name] !== undefined)?.[name] ?? DEFAULT_SETTINGS[name];
   return {
     allowEmpty: pick("allowEmpty"),
     bail: pick("bail"),
@@ -197,12 +110,125 @@ export function resolveSettings(
   };
 }
 
-/** A hook or `staged` entry holds one command or a list of commands. This gives the list. */
-export const toCommandList = (command: Commands): Array<string> =>
-  Array.isArray(command) ? command : [command];
-
 const isObject = (value: Json): value is JsonObject =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+
+const isText = (value: Json): value is string => typeof value === "string" && /\S/u.test(value);
+
+// Each `*Problems` function lists what is wrong with one part, and nothing when it is valid.
+
+function commandProblems(value: Json, path: string): Array<string> {
+  if (isText(value)) {
+    return [];
+  }
+  if (!Array.isArray(value) || value.length === 0) {
+    return [`${path}: must be a command or a non-empty list of commands`];
+  }
+  return value.flatMap((command, index) =>
+    isText(command) ? [] : [`${path}[${index}]: must be a non-blank command string`],
+  );
+}
+
+const unknownHook = (name: string, path: string) =>
+  `${path}: unknown git hook ${JSON.stringify(name)}`;
+
+function preserveUnusedProblems(value: Json): Array<string> {
+  if (typeof value === "boolean") {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    return ["options.preserveUnused: must be true, false or a list of hook names"];
+  }
+  return value.flatMap((hook, index) => {
+    const path = `options.preserveUnused[${index}]`;
+    if (typeof hook !== "string") {
+      return [`${path}: must be a git hook name string`];
+    }
+    return isHookName(hook) ? [] : [unknownHook(hook, path)];
+  });
+}
+
+function optionProblems(name: string, value: Json): Array<string> {
+  if (name === "preserveUnused") {
+    return preserveUnusedProblems(value);
+  }
+  if (!Object.hasOwn(DEFAULT_SETTINGS, name)) {
+    const expected = [...Object.keys(DEFAULT_SETTINGS), "preserveUnused"].join(", ");
+    return [`options.${name}: unknown option (expected ${expected})`];
+  }
+  return typeof value === "boolean" ? [] : [`options.${name}: must be true or false`];
+}
+
+function patternProblems(pattern: string, commands: Json): Array<string> {
+  const path = `staged[${JSON.stringify(pattern)}]`;
+  const problems = commandProblems(commands, path);
+  if (pattern === "") {
+    return [...problems, `${path}: glob pattern must not be empty`];
+  }
+  try {
+    globToRegex(pattern);
+  } catch (error) {
+    problems.push(`${path}: ${errorMessage(error)}`);
+  }
+  return problems;
+}
+
+function sectionProblems(key: string, value: Json): Array<string> {
+  if (key === "$schema") {
+    return isText(value) ? [] : ["$schema: must be a non-blank string"];
+  }
+  if (isHookName(key)) {
+    return [`${key}: move this hook to "hooks.${key}"`];
+  }
+  if (key !== "hooks" && key !== "options" && key !== "staged") {
+    return [`${key}: unknown key (expected hooks, options, staged or $schema)`];
+  }
+  if (!isObject(value)) {
+    const expected = key === "staged" ? "an object mapping glob patterns to commands" : "an object";
+    return [`${key}: must be ${expected}`];
+  }
+
+  const entries = Object.entries(value);
+  if (key === "hooks") {
+    return entries.flatMap(([name, command]) =>
+      isHookName(name)
+        ? commandProblems(command, `hooks.${name}`)
+        : [unknownHook(name, `hooks.${name}`)],
+    );
+  }
+  if (key === "options") {
+    return entries.flatMap(([name, option]) => optionProblems(name, option));
+  }
+  return entries.length === 0
+    ? ["staged: must have at least one pattern"]
+    : entries.flatMap(([pattern, commands]) => patternProblems(pattern, commands));
+}
+
+function configProblems(raw: Json): Array<string> {
+  if (!isObject(raw)) {
+    return ["configuration must be an object"];
+  }
+  const problems = Object.entries(raw).flatMap(([key, value]) => sectionProblems(key, value));
+  if (problems.some((problem) => problem.includes(": unknown git hook "))) {
+    problems.push(formatValidHooks());
+  }
+  return problems;
+}
+
+const isValid = (raw: Json, problems: Array<string>): raw is Json & RawConfig =>
+  problems.length === 0;
+
+function parseConfig({ displayName, raw }: Source): Config {
+  const problems = configProblems(raw);
+  if (!isValid(raw, problems)) {
+    const lines = problems.map((problem) => `  ${problem}`);
+    throw new Error([`Invalid tinyhooks configuration in ${displayName}:`, ...lines].join("\n"));
+  }
+
+  const { hooks = {}, options = {}, staged } = raw;
+  const { preserveUnused = false, ...settings } = options;
+  return { hooks, options: settings, preserveUnused, staged };
+}
 
 // `JSON.parse` returns nothing but JSON values.
 const isJsonValue = (value: unknown): value is Json => value !== undefined;
@@ -281,146 +307,6 @@ async function findConfig(cwd: string): Promise<Source | undefined> {
     );
   }
   return found[0];
-}
-
-function validateHookName(name: string, path: string, report: Report): boolean {
-  if (isHookName(name)) {
-    return true;
-  }
-  report.problems.push(`${path}: unknown git hook ${JSON.stringify(name)}`);
-  report.unknownHook = true;
-  return false;
-}
-
-function validateCommands(value: Json, path: string, report: Report): void {
-  if (isNonBlankString(value)) {
-    return;
-  }
-  if (!Array.isArray(value) || value.length < MIN_COMMANDS) {
-    report.problems.push(`${path}: must be a command or a non-empty list of commands`);
-    return;
-  }
-  for (const [index, command] of value.entries()) {
-    if (!isNonBlankString(command)) {
-      report.problems.push(`${path}[${index}]: must be a non-blank command string`);
-    }
-  }
-}
-
-function validateStaged(staged: JsonObject, report: Report): void {
-  const entries = Object.entries(staged);
-  if (entries.length === 0) {
-    report.problems.push("staged: must have at least one pattern");
-  }
-  for (const [pattern, task] of entries) {
-    const path = `staged[${JSON.stringify(pattern)}]`;
-    validateCommands(task, path, report);
-    if (pattern === "") {
-      report.problems.push(`${path}: glob pattern must not be empty`);
-      continue;
-    }
-    try {
-      globToRegex(pattern);
-    } catch (error) {
-      report.problems.push(`${path}: ${errorMessage(error)}`);
-    }
-  }
-}
-
-function validateHooks(hooks: JsonObject, report: Report): void {
-  for (const [name, value] of Object.entries(hooks)) {
-    const path = `hooks.${name}`;
-    if (validateHookName(name, path, report)) {
-      validateCommands(value, path, report);
-    }
-  }
-}
-
-function validatePreserveUnused(value: Json, report: Report): void {
-  if (typeof value === "boolean") {
-    return;
-  }
-  if (!Array.isArray(value)) {
-    report.problems.push("options.preserveUnused: must be true, false or a list of hook names");
-    return;
-  }
-  for (const [index, hook] of value.entries()) {
-    const path = `options.preserveUnused[${index}]`;
-    if (typeof hook === "string") {
-      validateHookName(hook, path, report);
-    } else {
-      report.problems.push(`${path}: must be a git hook name string`);
-    }
-  }
-}
-
-function validateOptions(options: JsonObject, report: Report): void {
-  const { properties } = CONFIG_SHAPE.properties.options;
-  for (const [name, value] of Object.entries(options)) {
-    if (name === "preserveUnused") {
-      validatePreserveUnused(value, report);
-    } else if (!Object.hasOwn(STAGED_OPTIONS, name)) {
-      const expected = Object.keys(properties).join(", ");
-      report.problems.push(`options.${name}: unknown option (expected ${expected})`);
-    } else if (typeof value !== "boolean") {
-      report.problems.push(`options.${name}: must be true or false`);
-    }
-  }
-}
-
-const SECTION_VALIDATORS = {
-  hooks: validateHooks,
-  options: validateOptions,
-  staged: validateStaged,
-};
-
-const isSection = (key: string): key is keyof typeof SECTION_VALIDATORS =>
-  Object.hasOwn(SECTION_VALIDATORS, key);
-
-/** Whether `raw` is a valid configuration. Every problem goes to `report`. */
-function isValidConfig(raw: Json, report: Report): raw is Json & RawConfig {
-  if (!isObject(raw)) {
-    report.problems.push("configuration must be an object");
-    return false;
-  }
-
-  for (const [key, value] of Object.entries(raw)) {
-    if (key === "$schema") {
-      if (!isNonBlankString(value)) {
-        report.problems.push("$schema: must be a non-blank string");
-      }
-    } else if (!isSection(key)) {
-      const expected = `${Object.keys(SECTION_VALIDATORS).join(", ")} or $schema`;
-      report.problems.push(
-        isHookName(key)
-          ? `${key}: move this hook to "hooks.${key}"`
-          : `${key}: unknown key (expected ${expected})`,
-      );
-    } else if (isObject(value)) {
-      SECTION_VALIDATORS[key](value, report);
-    } else {
-      const expected =
-        key === "staged" ? "an object mapping glob patterns to commands" : "an object";
-      report.problems.push(`${key}: must be ${expected}`);
-    }
-  }
-
-  if (report.unknownHook) {
-    report.problems.push(formatValidHooks());
-  }
-  return report.problems.length === 0;
-}
-
-function parseConfig({ displayName, raw }: Source): Config {
-  const report: Report = { problems: [], unknownHook: false };
-  if (!isValidConfig(raw, report)) {
-    const lines = report.problems.map((problem) => `  ${problem}`);
-    throw new Error([`Invalid tinyhooks configuration in ${displayName}:`, ...lines].join("\n"));
-  }
-
-  const { hooks = {}, options = {}, staged } = raw;
-  const { preserveUnused = false, ...settings } = options;
-  return { hooks, options: settings, preserveUnused, staged };
 }
 
 /**

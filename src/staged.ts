@@ -4,7 +4,7 @@ import { isAbsolute, normalize, relative, resolve } from "node:path";
 
 import { toCommandList } from "./config.ts";
 import type { Commands } from "./config.ts";
-import { errorMessage, run } from "./exec.ts";
+import { codedError, errorCode, errorMessage, run } from "./exec.ts";
 import { diffFiles, stagedFiles, toPosix, unstagedFiles } from "./git.ts";
 import type { StagedFiles } from "./git.ts";
 import { createMatcher } from "./glob.ts";
@@ -45,19 +45,20 @@ const PLATFORM_ARG_LENGTHS: Partial<Record<NodeJS.Platform, number>> = {
 };
 const MAX_ARG_LENGTH = (PLATFORM_ARG_LENGTHS[process.platform] ?? 131_072) / 2;
 
-/** Thrown when commands fail. `failures` lists them, and the message is plain text. */
-export class CommandError extends Error {
-  override name = "CommandError";
-  readonly failures: Array<Failure>;
+/** The error of failed commands. The message is plain text. */
+export interface CommandError extends Error {
+  code: "ECOMMAND";
+  failures: Array<Failure>;
+}
 
-  constructor(failures: Array<Failure>) {
-    super(
-      failures
-        .map(({ command, message, pattern }) => `${pattern} > ${command}:\n${message}`)
-        .join("\n\n"),
-    );
-    this.failures = failures;
-  }
+export const isCommandError = (error: unknown): error is CommandError =>
+  errorCode(error) === "ECOMMAND";
+
+function commandError(failures: Array<Failure>): Error {
+  const message = failures
+    .map(({ command, message, pattern }) => `${pattern} > ${command}:\n${message}`)
+    .join("\n\n");
+  return Object.assign(codedError("ECOMMAND", message), { failures });
 }
 
 /**
@@ -202,6 +203,6 @@ export async function runCommandGroups(
   }
 
   if (failures.length > 0) {
-    throw new CommandError(failures);
+    throw commandError(failures);
   }
 }

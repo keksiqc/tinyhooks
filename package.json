@@ -39,7 +39,6 @@
     "lint": "vp lint",
     "lint:fix": "vp check --fix",
     "test": "vp test run",
-    "schema": "node scripts/generate-schema.ts",
     "bench": "node bench/running-time.ts && node bench/size.ts",
     "release": "pnpm run check && pnpm run test && bumpp",
     "prepare": "node src/cli.ts install",
@@ -49,6 +48,7 @@
     "@cloudflare/oxlint-config": "^0.2.0",
     "@types/node": "^22.20.7",
     "bumpp": "^12.3.0",
+    "typescript": "^6.0.3",
     "vite-plus": "^1.9.0"
   },
   "engines": {

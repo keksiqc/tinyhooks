@@ -1,7 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { chmod, mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vite-plus/test";
 
@@ -378,11 +377,19 @@ describe("invalid configuration", () => {
   });
 });
 
-describe("JSON Schema", () => {
-  it("matches the generated schema", () => {
-    const script = fileURLToPath(new URL("../scripts/generate-schema.ts", import.meta.url));
+describe("schema.json", () => {
+  const schema = JSON.parse(readFileSync(new URL("../schema.json", import.meta.url), "utf8"));
+  const { hooks, options } = schema.properties;
 
-    expect(() => execFileSync(process.execPath, [script, "--check"])).not.toThrow();
+  it("lists the sections, hooks and settings that loadConfig accepts", () => {
+    expect(Object.keys(schema.properties).toSorted()).toEqual(
+      ["$schema", "hooks", "options", "staged"].toSorted(),
+    );
+    expect(Object.keys(hooks.properties)).toEqual([...VALID_HOOKS]);
+    expect(options.properties.preserveUnused.anyOf[1].items.enum).toEqual([...VALID_HOOKS]);
+    expect(Object.keys(options.properties).toSorted()).toEqual(
+      [...Object.keys(resolveSettings()), "preserveUnused"].toSorted(),
+    );
   });
 });
 

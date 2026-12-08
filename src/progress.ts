@@ -47,25 +47,15 @@ export function formatFailures(failures: Array<Failure>): string {
     .join("\n\n");
 }
 
-interface Log {
-  error: (message: string) => void;
-  failures: (failures: Array<Failure>) => void;
-  info: (message: string) => void;
+export const log = {
+  error: (message: string) => write(`${symbols.fail} ${styleText("red", message)}`),
+  failures: (failures: Array<Failure>) => write(`\n${formatFailures(failures)}`),
+  info: (message: string) => write(`${symbols.info} ${message}`),
   /** Plain text on stdout, for help and the version. */
-  print: (message: string) => void;
-  progress: (progress: Progress) => void;
-  success: (message: string) => void;
-  warn: (message: string) => void;
-}
-
-export const log: Log = {
-  error: (message) => write(`${symbols.fail} ${styleText("red", message)}`),
-  failures: (failures) => write(`\n${formatFailures(failures)}`),
-  info: (message) => write(`${symbols.info} ${message}`),
-  print: (message) => {
+  print: (message: string) => {
     process.stdout.write(`${message}\n`);
   },
-  progress: (progress) => write(formatProgress(progress)),
-  success: (message) => write(`${symbols.done} ${message}`),
-  warn: (message) => write(`${symbols.skip} ${message}`),
+  progress: (progress: Progress) => write(formatProgress(progress)),
+  success: (message: string) => write(`${symbols.done} ${message}`),
+  warn: (message: string) => write(`${symbols.skip} ${message}`),
 };

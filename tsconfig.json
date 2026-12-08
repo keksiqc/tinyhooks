@@ -9,11 +9,10 @@
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
-    "isolatedDeclarations": true,
     "declaration": true,
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "noUncheckedIndexedAccess": true
   },
-  "include": ["src", "test", "bench", "scripts"]
+  "include": ["src", "test", "bench"]
 }

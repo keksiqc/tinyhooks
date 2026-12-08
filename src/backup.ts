@@ -3,7 +3,7 @@
 import { existsSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
-import { errorCode } from "./exec.ts";
+import { codedError, errorCode } from "./exec.ts";
 import {
   applyPatch,
   checkout,
@@ -19,11 +19,6 @@ import type { Progress } from "./progress.ts";
 
 const hasContent = (path: string) => existsSync(path) && statSync(path).size > 0;
 const listPaths = (paths: Array<string>) => paths.map((path) => `  ${path}`).join("\n");
-
-/** Thrown when the tasks left nothing to commit. The command adds advice on how to allow it. */
-export class EmptyCommitError extends Error {
-  override name = "EmptyCommitError";
-}
 
 export interface BackupOptions {
   allowEmpty?: boolean;
@@ -149,7 +144,7 @@ async function runAndStage({
 
   return step("Applying modifications from tasks", async () => {
     if (!allowEmpty && !(await wouldChange(root, restagePaths))) {
-      throw new EmptyCommitError("The commit would be empty.");
+      throw codedError("EEMPTYCOMMIT", "The commit would be empty.");
     }
     await stage(root, restagePaths);
   });

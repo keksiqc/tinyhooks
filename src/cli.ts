@@ -7,12 +7,10 @@ import { parseArgs } from "node:util";
 
 import { install, runHook, runStaged, uninstall } from "./api.ts";
 import type { InstallResult } from "./api.ts";
-import { EmptyCommitError } from "./backup.ts";
 import { loadConfig, resolveSettings } from "./config.ts";
-import { errorMessage } from "./exec.ts";
-import { NotGitRepositoryError } from "./git.ts";
+import { errorCode, errorMessage } from "./exec.ts";
 import { log } from "./progress.ts";
-import { CommandError } from "./staged.ts";
+import { isCommandError } from "./staged.ts";
 
 const GLOBAL_OPTIONS = {
   config: { short: "c", type: "string" },
@@ -30,54 +28,41 @@ const STAGED_OPTIONS = {
   unstaged: { short: "u", type: "boolean" },
 } as const;
 
-const GLOBAL_HELP = `  -c, --config <path>  Path to a configuration file
+const help = (usage: string, summary: string, options = "") => `Usage: tinyhooks ${usage} [options]
+
+${summary}
+
+Options:
+${options}  -c, --config <path>  Path to a configuration file
   -h, --help           Print the help
   -v, --version        Print the version`;
 
 const HELP = {
-  install: `Usage: tinyhooks install [options]
-
-Write the configured git hooks
-
-Options:
-${GLOBAL_HELP}`,
-  main: `Usage: tinyhooks [command] [options]
-
-Commands:
+  install: help("install", "Write the configured git hooks"),
+  main: `${help(
+    "[command]",
+    `Commands:
   install             Write the configured git hooks (default)
   uninstall           Remove the hooks tinyhooks manages
   staged [ref] [ref]  Run the commands of the "staged" key
-  run <hook>          Run one configured git hook now
-
-Options:
-${GLOBAL_HELP}
+  run <hook>          Run one configured git hook now`,
+  )}
 
 Run \`tinyhooks <command> --help\` for the options of a command.`,
-  run: `Usage: tinyhooks run <hook> [options]
-
-Run one configured git hook now
-
-Options:
-${GLOBAL_HELP}`,
-  staged: `Usage: tinyhooks staged [ref] [ref] [options]
-
-Run the commands of the "staged" key
-
-Options:
-  -u, --unstaged       Run on the files with unstaged changes
+  run: help("run <hook>", "Run one configured git hook now"),
+  staged: help(
+    "staged [ref] [ref]",
+    'Run the commands of the "staged" key',
+    `  -u, --unstaged       Run on the files with unstaged changes
   --diff               Run on the files of \`git diff [ref] [ref]\`
   --allow-empty        Allow empty commits
   --bail               Stop after the first failing command
   --no-parallel        Run the patterns one after the other
   --no-restage         Leave the changes of the commands out of the commit
   --quiet              Hide the progress
-${GLOBAL_HELP}`,
-  uninstall: `Usage: tinyhooks uninstall [options]
-
-Remove the hooks tinyhooks manages
-
-Options:
-${GLOBAL_HELP}`,
+`,
+  ),
+  uninstall: help("uninstall", "Remove the hooks tinyhooks manages"),
 };
 
 type Command = Exclude<keyof typeof HELP, "main">;
@@ -148,10 +133,10 @@ async function installCommand(config: string | undefined) {
   try {
     reportInstall(await install({ config }));
   } catch (error) {
-    if (!(error instanceof NotGitRepositoryError)) {
+    if (errorCode(error) !== "ENOTGIT") {
       throw error;
     }
-    log.warn(`${error.message}. Hooks were not installed.`);
+    log.warn(`${errorMessage(error)}. Hooks were not installed.`);
   }
   return 0;
 }
@@ -179,10 +164,10 @@ function runCommand([hook, ...rest]: Array<string>, config: string | undefined) 
 function reportFailure(error: unknown) {
   const causes: Array<unknown> = error instanceof AggregateError ? error.errors : [error];
   for (const cause of causes) {
-    if (cause instanceof CommandError) {
+    if (isCommandError(cause)) {
       log.failures(cause.failures);
-    } else if (cause instanceof EmptyCommitError) {
-      log.error(`${cause.message} Use --allow-empty to allow it.`);
+    } else if (errorCode(cause) === "EEMPTYCOMMIT") {
+      log.error(`${errorMessage(cause)} Use --allow-empty to allow it.`);
     } else {
       log.error(errorMessage(cause));
     }
