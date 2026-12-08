@@ -12,7 +12,8 @@ jobs:
   unit-test:
     uses: sxzz/workflows/.github/workflows/unit-test.yml@main
     with:
-      build: ""
+      # `check` covers formatting, linting and type checking.
+      lint: pnpm run check
       typecheck: ""
 
   # coverage:

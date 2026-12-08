@@ -3,17 +3,11 @@
 - **MUST**, **MUST NOT**, **SHOULD** and **MAY** use RFC 2119 meanings. They mark
   real invariants - layer boundaries, wire contracts, output shapes - not house style.
 - Before a PR, all gates MUST pass:
-  `pnpm lint && pnpm fmt && pnpm test`.
+  `pnpm check && pnpm test && pnpm build`.
   Commits follow Conventional Commits.
-- We use pnpm with Node, oxlint and oxfmt (oxc) for linting and formatting, and vitest for tests. You can run them with `pnpm lint`, `pnpm fmt` and `pnpm test`.
-
-## CLI structure
-
-- Each file in `src/commands/` registers its command, arguments, flags, help descriptions,
-  and handler with CAC. Wire new commands into `src/cli.js` and update the README. CAC parses
-  arguments, generates help, and dispatches actions. The global and command help together
-  MUST list every registered command and option. A test checks this.
-- Commands expose plain functions for the library. Command handlers and runners MUST use the
-  `log` helper for terminal output. Shared command code lives in `src/lib/`. `src/index.js`
-  re-exports the public functions.
-- Keep the library entry `src/index.js` independent of `src/cli.js` and CAC.
+- We use pnpm with Node and Vite+ (`vite.config.ts` holds the settings for format, lint, test
+  and build). Lint rules come from `@cloudflare/oxlint-config`. `pnpm check` runs format, lint
+  and type checks, `pnpm lint:fix` applies the fixes, and `pnpm test` runs the tests.
+- tinyhooks has zero runtime dependencies. `package.json` MUST NOT get a `dependencies` key.
+- Sources MUST run in Node without a build step: erasable TypeScript only, and relative imports
+  end in `.ts`. The hooks of this repository run `src/cli.ts` this way.
