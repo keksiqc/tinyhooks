@@ -194,9 +194,6 @@ importers:
       bumpp:
         specifier: ^12.3.0
         version: 12.3.0
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
       vite-plus:
         specifier: ^1.9.0
         version: 1.9.0(@types/node@22.20.7)(@vitest/ui@5.1.2)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1)
@@ -1795,7 +1792,8 @@ snapshots:
       '@tsrs/win32-arm64': 7.1.0-beta.tsrs7
       '@tsrs/win32-x64': 7.1.0-beta.tsrs7
 
-  typescript@6.0.3: {}
+  typescript@6.0.3:
+    optional: true
 
   unconfig-core@7.5.0:
     dependencies:
