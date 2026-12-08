@@ -11,3 +11,7 @@
 - tinyhooks has zero runtime dependencies. `package.json` MUST NOT get a `dependencies` key.
 - Sources MUST run in Node without a build step: erasable TypeScript only, and relative imports
   end in `.ts`. The hooks of this repository run `src/cli.ts` this way.
+
+## Read as needed
+
+- [.agents/design.md](.agents/design.md): what each file owns, and what a change MUST keep.

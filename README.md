@@ -172,6 +172,8 @@ The `staged` command runs on the staged files. Two options select other files.
 
 With `--unstaged` or `--diff`, tinyhooks stages nothing, so the changes of your commands stay in the working tree. If a command fails, tinyhooks restores the tracked files and the index. It cannot restore untracked files, so changes that a command made to them stay.
 
+The command prints one line for each step and each command when it ends, and the output of a command only when it fails.
+
 If the file list is too long for one command line, tinyhooks runs the command several times, each time on a part of the files.
 
 When the commands run, tinyhooks sets aside the unstaged changes in partially staged files. It adds formatter changes back to the commit. If you set `restage` to `false`, it leaves these changes in the working tree instead. For a partially staged file, this can cause a merge conflict when tinyhooks restores your unstaged changes. If a command fails, tinyhooks restores the original Git index and the tracked files it backed up.
@@ -183,9 +185,16 @@ During a run, tinyhooks saves the index as `tinyhooks.index` in the Git director
 ```ts
 import { install, loadConfig, runHook, runStaged, uninstall } from "tinyhooks";
 
-await runStaged({ config: { "*.ts": "eslint --fix" } });
+const { files, matched } = await runStaged({
+  config: { "*.ts": "eslint --fix" },
+  onProgress: ({ command, state, step }) => console.log(state, command ?? step),
+});
 await runStaged({ config: { "*.ts": "eslint" }, diff: ["main...HEAD"] });
 ```
+
+The functions print nothing. `runStaged` reports each finished step and command to `onProgress`, and returns how many files it selected and whether a pattern matched one of them. A command run by `runHook` writes to your terminal, as it does in a hook.
+
+When `runStaged` cannot run, for example without a `config`, it rejects with an `Error`. When a command or a step fails, it rejects with an `AggregateError` whose `errors` hold the causes. A cause with the `code` `ECOMMAND` lists the failed commands in `failures`, and `EEMPTYCOMMIT` means that the commands left nothing to commit. `install` and `uninstall` reject with `ENOTGIT` outside a repository.
 
 ## Benchmarks
 
@@ -206,7 +215,7 @@ $ node bench/size.ts
 Size of node_modules after npm install
 - lint-staged   968 kB
 - nano-staged    52 kB
-+ tinyhooks      52 kB
++ tinyhooks      51 kB
 ```
 
 The running time includes the time that `prettier` needs, so the difference between the runners is the overhead of the runner. tinyhooks also installs the hooks, so it takes the place of nano-staged and simple-git-hooks together. The runs used Node 26 on Linux (WSL2) and the lint-staged and nano-staged versions on npm on 2026-12-08. Your numbers will differ.
@@ -224,7 +233,7 @@ pnpm test
 pnpm build
 ```
 
-The `pnpm install` command runs `prepare`, which installs the pre-commit hook of this repository. The hook formats and lints the staged files with `src/cli.ts`. After a change to `src/lib/config-shape.ts`, run `pnpm schema`.
+The `pnpm install` command runs `prepare`, which installs the pre-commit hook of this repository. The hook formats and lints the staged files with `src/cli.ts`. The files in `src/` hold one concern each, and [`.agents/design.md`](./.agents/design.md) lists what a change must keep.
 
 CI uses the Unit Test workflow from [`sxzz/workflows`](https://github.com/sxzz/workflows). The file is `.github/workflows/ci.yml`. It runs on each push and pull request to `main`. It runs `pnpm run check` once on Linux. It runs `pnpm run build` and `pnpm run test` on Ubuntu and Windows.
 
