@@ -228,7 +228,7 @@ This project is written in TypeScript and uses [Vite+](https://viteplus.dev) for
 
 ```sh
 pnpm install
-pnpm check
+pnpm lint
 pnpm test
 pnpm build
 ```
