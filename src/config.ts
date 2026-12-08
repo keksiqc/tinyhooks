@@ -215,16 +215,16 @@ function configProblems(raw: Json): Array<string> {
   return problems;
 }
 
-const isValid = (raw: Json, problems: Array<string>): raw is Json & RawConfig =>
-  problems.length === 0;
-
-function parseConfig({ displayName, raw }: Source): Config {
+function assertConfig(raw: Json, displayName: string): asserts raw is Json & RawConfig {
   const problems = configProblems(raw);
-  if (!isValid(raw, problems)) {
+  if (problems.length > 0) {
     const lines = problems.map((problem) => `  ${problem}`);
     throw new Error([`Invalid tinyhooks configuration in ${displayName}:`, ...lines].join("\n"));
   }
+}
 
+function parseConfig({ displayName, raw }: Source): Config {
+  assertConfig(raw, displayName);
   const { hooks = {}, options = {}, staged } = raw;
   const { preserveUnused = false, ...settings } = options;
   return { hooks, options: settings, preserveUnused, staged };
@@ -288,12 +288,6 @@ async function findConfig(cwd: string): Promise<Source | undefined> {
   const found: Array<Source> = [];
   for (const filename of CONFIG_FILES) {
     const absolutePath = join(dir, filename);
-    // Probe first so read failures on confirmed candidates reach the caller.
-    try {
-      await access(absolutePath);
-    } catch {
-      continue;
-    }
     const source = await readConfigFile(absolutePath, filename);
     if (source) {
       found.push(source);

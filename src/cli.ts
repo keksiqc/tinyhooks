@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 
 import { install, runHook, runStaged, uninstall } from "./api.ts";
 import type { InstallResult } from "./api.ts";
-import { loadConfig, resolveSettings } from "./config.ts";
+import { loadConfig } from "./config.ts";
 import { errorCode, errorMessage } from "./exec.ts";
 import { log } from "./output.ts";
 import { isCommandError } from "./staged.ts";
@@ -177,24 +177,19 @@ function reportFailure(error: unknown) {
 async function stagedCommand({ args, flags, values }: ReturnType<typeof parse>) {
   const diff = flags.diff ? args : undefined;
   rejectExtra(diff ? args.slice(2) : args);
-  if (diff && flags.unstaged) {
-    throw new Error("Choose either --diff or --unstaged, not both.");
-  }
-
-  const loaded = await loadConfig(process.cwd(), { file: values.config });
-  // A switch that is off leaves the setting to `options` in the configuration.
-  const settings = resolveSettings(loaded.options, {
-    allowEmpty: flags["allow-empty"],
-    bail: flags.bail,
-    parallel: flags["no-parallel"] ? false : undefined,
-    restage: flags["no-restage"] ? false : undefined,
-  });
+  const { options, staged } = await loadConfig(process.cwd(), { file: values.config });
+  const settings = {
+    allowEmpty: flags["allow-empty"] ?? options.allowEmpty,
+    bail: flags.bail ?? options.bail,
+    parallel: flags["no-parallel"] ? false : options.parallel,
+    restage: flags["no-restage"] ? false : options.restage,
+  };
   // Ctrl+C reaches the commands too. Stay alive to restore the files after they stop.
   process.on("SIGINT", () => {});
   try {
     const { files, label, matched } = await runStaged({
       ...settings,
-      config: loaded.staged,
+      config: staged,
       diff,
       onProgress: flags.quiet ? undefined : log.progress,
       unstaged: flags.unstaged,

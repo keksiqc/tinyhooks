@@ -9,7 +9,7 @@ import type { Commands, StagedSettings } from "./config.ts";
 import { envWithBin } from "./exec.ts";
 import { hooksInfo, openRepository, realPath, toplevel, toPosix } from "./git.ts";
 import { commandScript, installManagedHooks, removeManagedHooks } from "./hooks.ts";
-import { createCommandGroups, runCommandGroups, selectFiles } from "./staged.ts";
+import { createCommandGroups, runCommandGroups, selectFiles, selectionMode } from "./staged.ts";
 import type { FileSelection, ProgressObserver } from "./staged.ts";
 
 export interface InstallResult {
@@ -128,6 +128,7 @@ export async function runStaged({
   unstaged,
   ...settings
 }: StagedOptions = {}): Promise<StagedResult> {
+  const mode = selectionMode({ diff, unstaged });
   if (!config) {
     throw new Error(
       'No staged tasks configured. Add a "staged" key to your tinyhooks configuration.',
@@ -137,7 +138,7 @@ export async function runStaged({
   const projectDir = realPath(cwd);
   const repo = await openRepository(projectDir);
   const { root } = repo;
-  const { changed, deleted, label, working } = await selectFiles(repo, { diff, unstaged });
+  const { changed, deleted, label, working } = await selectFiles(repo, mode);
   // Patterns match relative to cwd. Git protects and restages staged paths across the repo.
   const groups = createCommandGroups({ config, cwd: projectDir, files: working, rootPath: root });
   const result = { files: working.length, label, matched: groups.length > 0 };

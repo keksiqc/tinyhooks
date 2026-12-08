@@ -17,25 +17,36 @@ export interface FileSelection {
   unstaged?: boolean;
 }
 
+type SelectionMode = { kind: "staged" | "unstaged" } | { kind: "diff"; refs: Array<string> };
+
+export function selectionMode({ diff, unstaged }: FileSelection): SelectionMode {
+  if (diff !== undefined) {
+    if (unstaged) {
+      throw new Error("Choose either --diff or --unstaged, not both.");
+    }
+    return { kind: "diff", refs: diff };
+  }
+  return { kind: unstaged ? "unstaged" : "staged" };
+}
+
 export interface Selected extends StagedFiles {
   label: "changed" | "staged" | "unstaged";
 }
 
-export async function selectFiles(
-  repo: GitRepository,
-  { diff, unstaged }: FileSelection,
-): Promise<Selected> {
-  if (diff && unstaged) {
-    throw new Error('Choose either "diff" or "unstaged", not both.');
-  }
-  if (!diff && !unstaged) {
+export async function selectFiles(repo: GitRepository, mode: SelectionMode): Promise<Selected> {
+  if (mode.kind === "staged") {
     return { ...(await stagedFiles(repo)), label: "staged" };
   }
 
-  const files = diff ? await diffFiles(repo, diff) : await unstagedFiles(repo);
+  const files = mode.kind === "diff" ? await diffFiles(repo, mode.refs) : await unstagedFiles(repo);
   // A diff between two commits can name files that the working tree no longer has.
   const working = files.filter((file) => existsSync(resolve(repo.root, file)));
-  return { changed: [], deleted: [], label: diff ? "changed" : "unstaged", working };
+  return {
+    changed: [],
+    deleted: [],
+    label: mode.kind === "diff" ? "changed" : "unstaged",
+    working,
+  };
 }
 
 const PLATFORM_ARG_LENGTHS: Partial<Record<NodeJS.Platform, number>> = {
