@@ -591,6 +591,31 @@ describe("end to end", () => {
 
     expect(r.git("show", "HEAD:a.js")).toBe("UNO\n");
   });
+
+  it.each([false, true])("commits only literal paths when partially staged is %s", (partial) => {
+    const r = repo({
+      "app/[id].js": "one\nkeep\nlast\n",
+      "app/i.js": "original\n",
+      "package.json": JSON.stringify({
+        tinyhooks: { hooks: { "pre-commit": "tinyhooks staged" }, staged: fmtMap },
+      }),
+    });
+    expect(tiny(r, "install").status).toBe(0);
+    r.write("app/[id].js", "staged\nkeep\nlast\n");
+    r.git("--literal-pathspecs", "add", "app/[id].js");
+    if (partial) {
+      r.write("app/[id].js", "staged\nkeep\nunstaged\n");
+    }
+    r.write("app/i.js", "unrelated\n");
+
+    r.git("commit", "-q", "-m", "format only the staged path");
+
+    expect(r.git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")).toBe("app/[id].js\n");
+    expect(r.git("show", "HEAD:app/[id].js")).toBe("STAGED\nkeep\nlast\n");
+    expect(r.git("show", "HEAD:app/i.js")).toBe("original\n");
+    expect(r.read("app/i.js")).toBe("unrelated\n");
+    expect(r.read("app/[id].js")).toBe(`STAGED\nkeep\n${partial ? "unstaged" : "last"}\n`);
+  });
 });
 
 const selectionConfig = (command: string | Array<string> = "node fmt.js") =>
@@ -653,6 +678,34 @@ describe("staged --unstaged", () => {
 
     expect(result.status).toBe(1);
     expect(result.stderr).not.toContain("kept these recovery files");
+    expect(existsSync(join(r.dir, ".git", "tinyhooks.index"))).toBe(false);
+  });
+
+  it("runs without creating an index in a fresh repository", () => {
+    const r = testRepo(
+      { ".tinyhooks.json": selectionConfig(), "fmt.js": FMT, "new.js": "untracked\n" },
+      { initialCommit: false },
+    );
+    const index = join(r.dir, ".git", "index");
+    expect(existsSync(index)).toBe(false);
+
+    expect(tiny(r, "staged", "--unstaged").status).toBe(0);
+
+    expect(r.read("new.js")).toBe("UNTRACKED\n");
+    expect(existsSync(index)).toBe(false);
+  });
+
+  it("removes an index created by a failed task in a fresh repository", () => {
+    const r = testRepo(
+      { ".tinyhooks.json": selectionConfig("git add new.js && false #"), "new.js": "untracked\n" },
+      { initialCommit: false },
+    );
+    const result = tiny(r, "staged", "--unstaged");
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Restoring to original state because of errors");
+    expect(r.read("new.js")).toBe("untracked\n");
+    expect(existsSync(join(r.dir, ".git", "index"))).toBe(false);
     expect(existsSync(join(r.dir, ".git", "tinyhooks.index"))).toBe(false);
   });
 

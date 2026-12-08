@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -163,6 +171,64 @@ process.exit(1);`,
     expect(r.read("a.js")).toBe("uno\ntwo\ntres\n");
   });
 
+  it("refuses a directory in place of a partially staged regular file before running tasks", async () => {
+    const r = repo({ "a.js": "one\n" });
+    r.write("a.js", "staged\n");
+    r.git("add", "a.js");
+    rmSync(join(r.dir, "a.js"));
+    r.write("a.js/keep.txt", "untracked work\n");
+    const before = r.git("status", "--porcelain");
+    const execute = () => r.write("marker", "ran\n");
+
+    const { promise } = await work(r, execute);
+    await expect(promise).rejects.toMatchObject({ code: "EDIRECTORYREPLACEMENT" });
+
+    expect(existsSync(join(r.dir, "marker"))).toBe(false);
+    expect(r.read("a.js/keep.txt")).toBe("untracked work\n");
+    expect(r.git("status", "--porcelain")).toBe(before);
+    expect(existsSync(patchPaths(r).index)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "refuses a directory replacing a staged symlink without losing its untracked contents",
+    async () => {
+      const r = repo({ "a.js": "one\n", "target.txt": "target\n" });
+      rmSync(join(r.dir, "a.js"));
+      symlinkSync("target.txt", join(r.dir, "a.js"));
+      r.git("add", "a.js");
+      rmSync(join(r.dir, "a.js"));
+      r.write("a.js/keep.txt", "untracked work\n");
+      expect(r.git("status", "--porcelain", "--", "a.js")).toContain("TD a.js");
+
+      const { promise } = await work(r, () => r.write("marker", "ran\n"));
+      await expect(promise).rejects.toMatchObject({ code: "EDIRECTORYREPLACEMENT" });
+
+      expect(existsSync(join(r.dir, "marker"))).toBe(false);
+      expect(r.read("a.js/keep.txt")).toBe("untracked work\n");
+      expect(r.git("show", ":a.js")).toBe("target.txt");
+    },
+  );
+
+  it("keeps recovery files when a directory would be overwritten during rollback", async () => {
+    const r = repo({ "a.js": "one\n", "b.js": "two\n" });
+    r.write("a.js", "staged\n");
+    r.git("add", "a.js");
+
+    const { promise } = await work(r, () => {
+      rmSync(join(r.dir, "b.js"));
+      r.write("b.js/keep.txt", "untracked work\n");
+      throw new Error("task failed");
+    });
+    const errors = await errorsOf(promise);
+
+    expect(errors[1]).toMatchObject({ code: "EDIRECTORYREPLACEMENT" });
+    expect(errors[2]?.message).toContain(patchPaths(r).index);
+    expect(r.read("b.js/keep.txt")).toBe("untracked work\n");
+    expect(r.git("show", ":a.js")).toBe("staged\n");
+    expect(existsSync(patchPaths(r).index)).toBe(true);
+    expect(existsSync(patchPaths(r).original)).toBe(true);
+  });
+
   it("keeps the patches and reports both errors when the rollback fails", async () => {
     const r = repo({ "a.js": "one\ntwo\nthree\n" });
     partiallyStage(r);
@@ -184,20 +250,58 @@ process.exit(1);`,
     expect(existsSync(patchPaths(r).index)).toBe(true);
   });
 
-  it("keeps the patches when the unstaged changes cannot be restored", async () => {
+  it("keeps the patches when an overlap and rollback both fail", async () => {
     const r = repo({ "a.js": "one\ntwo\nthree\n" });
     r.write("a.js", "uno-x\ntwo\nthree\n");
     r.git("add", "a.js");
     r.write("a.js", "uno\ntwo\nthree\n");
 
-    const { promise, steps } = await work(r, () => r.write("a.js", "UNO-X\ntwo\nthree\n"));
-    const messages = (await errorsOf(promise)).map((error) => error.message);
+    const reported: Array<string> = [];
+    const { promise } = await work(r, () => r.write("a.js", "UNO-X\ntwo\nthree\n"), {
+      onProgress: ({ step, state }) => {
+        reported.push(step);
+        if (step === "Restoring unstaged changes for staged files" && state === "fail") {
+          writeFileSync(join(r.dir, ".git", "index.lock"), "other writer");
+        }
+      },
+    });
+    const errors = await errorsOf(promise);
+    const messages = errors.map((error) => error.message);
 
-    expect(messages[0]).toContain("A merge conflict occurred");
-    expect(messages[1]).toContain(patchPaths(r).unstaged);
-    expect(existsSync(patchPaths(r).original)).toBe(true);
-    expect(existsSync(patchPaths(r).unstaged)).toBe(true);
-    expect(steps.map(({ step }) => step)).not.toContain("Cleaning up recovery files");
+    expect(errors[0]).toMatchObject({ code: "EUNSTAGEDRESTORE", cause: expect.any(Error) });
+    expect(messages[0]).toContain("overlap with unstaged edits");
+    expect(messages[1]).toContain("EEXIST");
+    expect(messages[2]).toContain(patchPaths(r).unstaged);
+    for (const path of Object.values(patchPaths(r))) {
+      expect(existsSync(path)).toBe(true);
+    }
+    expect(reported).not.toContain("Cleaning up recovery files");
+  });
+
+  it("rolls back using raw content even when the repo configures textconv", async () => {
+    const r = repo({
+      ".gitattributes": "notes.txt diff=preview\n",
+      "a.js": "one\n",
+      "notes.txt": "title\noriginal\n",
+      "preview.ts": `import { readFileSync } from "node:fs";
+process.stdout.write(readFileSync(process.argv[2]!, "utf8").split("\\n")[0]!);
+`,
+    });
+    r.git("config", "diff.preview.textconv", "node preview.ts");
+    r.write("a.js", "staged\n");
+    r.git("add", "a.js");
+    r.write("notes.txt", "title\nunstaged\n");
+    expect(r.git("diff", "--", "notes.txt")).toBe("");
+    const before = r.git("diff", "--no-textconv");
+
+    const { promise } = await work(r, () => {
+      throw new Error("task failed");
+    });
+    expect((await errorsOf(promise)).map((error) => error.message)).toEqual(["task failed"]);
+
+    expect(r.git("show", ":a.js")).toBe("staged\n");
+    expect(r.git("diff", "--no-textconv")).toBe(before);
+    expect(r.read("notes.txt")).toBe("title\nunstaged\n");
   });
 
   it("reports a cleanup failure next to the earlier errors", async () => {

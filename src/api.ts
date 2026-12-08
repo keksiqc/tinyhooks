@@ -10,7 +10,7 @@ import { envWithBin } from "./exec.ts";
 import { hooksInfo, realPath, repoPaths, toplevel, toPosix } from "./git.ts";
 import { commandScript, installManagedHooks, removeManagedHooks } from "./hooks.ts";
 import { createCommandGroups, runCommandGroups, selectFiles } from "./staged.ts";
-import type { FileSelection, Progress } from "./staged.ts";
+import type { FileSelection, ProgressObserver } from "./staged.ts";
 
 export interface InstallResult {
   external: boolean;
@@ -104,7 +104,7 @@ export interface StagedOptions extends FileSelection, Partial<StagedSettings> {
   config?: Record<string, Commands>;
   cwd?: string;
   /** Gets each step and command as it ends. */
-  onProgress?: (progress: Progress) => void;
+  onProgress?: ProgressObserver;
 }
 
 export interface StagedResult {

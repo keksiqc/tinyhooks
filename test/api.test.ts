@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -187,6 +187,63 @@ fs.writeFileSync(file, content.replace("dos", "related"));
     expect(r.git("show", ":a.js")).toBe("UNO\n");
   });
 
+  it("runs tasks on names starting with two dots", async () => {
+    const r = repo({ "..example.js": "one\n" });
+    r.write("..example.js", "two\n");
+    r.git("add", "..example.js");
+
+    await run(r, { config: FMT_JS });
+
+    expect(r.git("show", ":..example.js")).toBe("TWO\n");
+    expect(r.git("diff", "--name-only")).toBe("");
+  });
+
+  it.skipIf(process.platform === "win32")("does not restage an unstaged symlink", async () => {
+    const r = repo({ "a.js": "one\n", "target.txt": "target\n" });
+    r.write("a.js", "two\n");
+    r.git("add", "a.js");
+    rmSync(join(r.dir, "a.js"));
+    symlinkSync("target.txt", join(r.dir, "a.js"));
+
+    await run(r, { config: { "a.js": "node mark.js" } });
+
+    expect(r.git("show", ":a.js")).toBe("two\n");
+    expect(r.git("status", "--porcelain", "--", "a.js")).toBe("MT a.js\n");
+    expect(readlinkSync(join(r.dir, "a.js"))).toBe("target.txt");
+    expect(r.read("target.txt")).toBe("target\n");
+  });
+
+  it.skipIf(process.platform === "win32")("selects a staged type change", async () => {
+    const r = repo({ "a.js": "one\n", "target.txt": "target\n" });
+    rmSync(join(r.dir, "a.js"));
+    symlinkSync("target.txt", join(r.dir, "a.js"));
+    r.git("add", "a.js");
+
+    await run(r, { config: { "a.js": "node mark.js" } });
+
+    expect(r.read("marker")).toBe("1");
+    expect(r.git("status", "--porcelain", "--", "a.js")).toBe("T  a.js\n");
+    expect(lstatSync(join(r.dir, "a.js")).isSymbolicLink()).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "passes literal POSIX backslashes to commands",
+    async () => {
+      const file = String.raw`..foo\bar.js`;
+      const sibling = "..foo/bar.js";
+      const r = repo({ [file]: "one\n", [sibling]: "untouched\n" });
+      r.write(file, "staged\n");
+      r.git("--literal-pathspecs", "add", "--", file);
+
+      await run(r, { config: FMT_JS });
+
+      expect(r.git("show", `:${file}`)).toBe("STAGED\n");
+      expect(r.read(file)).toBe("STAGED\n");
+      expect(r.read(sibling)).toBe("untouched\n");
+      expect(r.git("diff", "--name-only")).toBe("");
+    },
+  );
+
   it("passes filenames with spaces as single arguments", async () => {
     const r = repo({ "my file.js": "one\n" });
     r.write("my file.js", "uno\n");
@@ -216,6 +273,54 @@ describe("what runStaged reports", () => {
     });
   });
 
+  it("ignores a throwing progress observer while parallel commands finish", async () => {
+    const r = repo({
+      "a.js": "one\n",
+      "b.txt": "two\n",
+      "slow.ts": `import { writeFileSync } from "node:fs";
+setTimeout(() => writeFileSync("b.txt", "task change\\n"), 300);
+`,
+    });
+    r.write("a.js", "uno\n");
+    r.write("b.txt", "dos\n");
+    r.git("add", "a.js", "b.txt");
+
+    await run(r, {
+      config: { "*.js": "true", "*.txt": "node slow.ts" },
+      onProgress: ({ pattern }) => {
+        if (pattern === "*.js") {
+          throw new Error("observer failed");
+        }
+      },
+    });
+
+    expect(r.git("show", ":b.txt")).toBe("task change\n");
+    expect(r.git("diff", "--name-only")).toBe("");
+  });
+
+  it("contains rejected progress callbacks for both backup steps and commands", async () => {
+    const r = repo({ "a.js": "one\ntwo\nthree\n" });
+    r.write("a.js", "uno\ntwo\nthree\n");
+    r.git("add", "a.js");
+    r.write("a.js", "uno\ntwo\ntres\n");
+    const rejected: Array<string> = [];
+
+    await run(r, {
+      config: FMT_JS,
+      onProgress: ({ step, command }) =>
+        Promise.resolve().then(() => {
+          rejected.push(command ?? step);
+          throw new Error("observer failed");
+        }),
+    });
+
+    expect(rejected).toContain("Backing up unstaged changes for staged files");
+    expect(rejected).toContain("node fmt.js");
+    expect(r.git("show", ":a.js")).toBe("UNO\ntwo\nthree\n");
+    expect(r.read("a.js")).toBe("UNO\ntwo\ntres\n");
+    expect(existsSync(join(r.dir, ".git", "tinyhooks.patch"))).toBe(false);
+  });
+
   it("prints nothing and passes each finished step and command to onProgress", async () => {
     const r = repo({ "a.js": "one\n" });
     r.write("a.js", "uno\n");
@@ -240,41 +345,48 @@ describe("what runStaged reports", () => {
 });
 
 describe("runStaged conflicts and bad configs", () => {
-  it("reports a merge conflict when unstaged changes cannot be restored", async () => {
-    const r = repo({ "a.js": "one\ntwo\nthree\n" });
-    r.write("a.js", "uno\ntwo\nthree\n");
+  it("rolls back when a command independently makes the same edit as a hidden hunk", async () => {
+    const original = "A0\n\nmiddle\n\nB0\n\nmore\n\nC0\n";
+    const staged = original.replace("A0", "A1");
+    const unstaged = staged.replace("B0", "B1").replace("C0", "C1");
+    const r = repo({
+      "a.js": original,
+      "replace.ts": `import { readFileSync, writeFileSync } from "node:fs";
+writeFileSync("a.js", readFileSync("a.js", "utf8").replace("B0", "B1"));
+`,
+    });
+    r.write("a.js", staged);
     r.git("add", "a.js");
-    r.write("a.js", "uno-x\ntwo\nthree\n");
+    r.write("a.js", unstaged);
+    const cached = r.git("diff", "--cached");
+    const working = r.git("diff");
 
-    const message = await failure(run(r, { config: FMT_JS }));
+    const message = await failure(run(r, { config: { "*.js": "node replace.ts" } }));
 
-    expect(message).toContain("A merge conflict occurred");
-    expect(r.read("a.js")).toContain("uno-x");
-    expect(r.git("ls-files", "--unmerged")).not.toBe("");
-    for (const patch of ["tinyhooks.patch", "tinyhooks_partial.patch"]) {
-      expect(existsSync(join(r.dir, ".git", patch))).toBe(true);
-      expect(message).toContain(patch);
+    expect(message).toContain("overlap with unstaged edits");
+    expect(r.git("diff", "--cached")).toBe(cached);
+    expect(r.git("diff")).toBe(working);
+    expect(r.read("a.js")).toBe(unstaged);
+    for (const backup of ["tinyhooks.patch", "tinyhooks_partial.patch", "tinyhooks.index"]) {
+      expect(existsSync(join(r.dir, ".git", backup))).toBe(false);
     }
   });
 
   it("refuses to run while recovery patches from an earlier run exist", async () => {
-    const r = repo({ "a.js": "one\ntwo\nthree\n" });
-    r.write("a.js", "uno\ntwo\nthree\n");
+    const r = repo({ "a.js": "one\n" });
+    r.write("a.js", "staged\n");
     r.git("add", "a.js");
-    r.write("a.js", "uno-x\ntwo\nthree\n");
-    await failure(run(r, { config: FMT_JS }));
-    r.write("a.js", "resolved\ntwo\nthree\n");
-    r.git("add", "a.js");
-    const patch = readFileSync(join(r.dir, ".git", "tinyhooks_partial.patch"), "utf8");
+    r.write("a.js", "unstaged\n");
+    const path = join(r.dir, ".git", "tinyhooks_partial.patch");
+    writeFileSync(path, "earlier run");
     const status = r.git("status", "--porcelain");
-    const worktree = r.read("a.js");
 
     const message = await failure(run(r, { config: FMT_JS }));
 
     expect(message).toContain("tinyhooks_partial.patch");
-    expect(readFileSync(join(r.dir, ".git", "tinyhooks_partial.patch"), "utf8")).toBe(patch);
+    expect(r.read(".git/tinyhooks_partial.patch")).toBe("earlier run");
     expect(r.git("status", "--porcelain")).toBe(status);
-    expect(r.read("a.js")).toBe(worktree);
+    expect(r.read("a.js")).toBe("unstaged\n");
   });
 
   it("rejects outside a git repository", async () => {

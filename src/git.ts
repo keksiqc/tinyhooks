@@ -3,11 +3,13 @@ import {
   constants,
   copyFileSync,
   existsSync,
+  lstatSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
   utimesSync,
+  writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 
@@ -30,7 +32,7 @@ export const isInside = (parent: string, child: string): boolean => {
 };
 
 /** The path with forward slashes, as git and the glob matcher write it. */
-export const toPosix = (path: string): string => path.replaceAll("\\", "/");
+export const toPosix = (path: string): string => (sep === "\\" ? path.replaceAll(sep, "/") : path);
 
 const APPLY_ARGS = ["-v", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
 const DIFF_ARGS = [
@@ -38,6 +40,7 @@ const DIFF_ARGS = [
   "--unified=0",
   "--no-color",
   "--no-ext-diff",
+  "--no-textconv",
   "--src-prefix=a/",
   "--dst-prefix=b/",
   "--patch",
@@ -88,12 +91,12 @@ export async function stagedFiles(cwd: string): Promise<StagedFiles> {
   const deleted: Array<string> = [];
 
   for (const { path, x, y } of await readStatus(cwd)) {
-    if (!"AMRC".includes(x) || working.has(path)) {
+    if (!"AMRCT".includes(x) || working.has(path)) {
       continue;
     }
 
     working.add(path);
-    if ("ACMR".includes(y)) {
+    if ("ACMRT".includes(y)) {
       changed.push(path);
     } else if (y === "D") {
       deleted.push(path);
@@ -199,6 +202,22 @@ function restoreIndex(snapshot: string, index: string): void {
  */
 export async function snapshotIndex(cwd: string, path: string): Promise<IndexSnapshot> {
   const index = await indexPath(cwd);
+  if (!existsSync(index)) {
+    // A fresh repository has no index. The marker still locks the backup workflow.
+    writeFileSync(path, "", { flag: "wx" });
+    return {
+      restore: () => {
+        const lock = `${index}.lock`;
+        writeFileSync(lock, "", { flag: "wx" });
+        try {
+          rmSync(index, { force: true });
+        } finally {
+          rmSync(lock, { force: true });
+        }
+      },
+    };
+  }
+
   copyIndex(index, path, constants.COPYFILE_EXCL);
   try {
     const env = { GIT_INDEX_FILE: path };
@@ -215,7 +234,7 @@ export async function snapshotIndex(cwd: string, path: string): Promise<IndexSna
 
 export async function stage(cwd: string, paths: Array<string>): Promise<void> {
   if (paths.length > 0) {
-    await git(cwd, ["add", "-A", "--", ...paths]);
+    await git(cwd, ["--literal-pathspecs", "add", "-A", "--", ...paths]);
   }
 }
 
@@ -229,7 +248,7 @@ export async function wouldChange(cwd: string, paths: Array<string>): Promise<bo
       copyIndex(index, copy);
     }
     if (paths.length > 0) {
-      await git(cwd, ["add", "-A", "--", ...paths], env);
+      await git(cwd, ["--literal-pathspecs", "add", "-A", "--", ...paths], env);
     }
     const changed = await git(cwd, ["diff", "--cached", "--name-only"], env);
     return changed.trim() !== "";
@@ -244,24 +263,69 @@ export async function writePatch(
   files: Array<string> = [],
 ): Promise<void> {
   const paths = files.length > 0 ? ["--", ...files] : [];
-  await git(cwd, ["diff", ...DIFF_ARGS, "--output", output, ...paths]);
+  await git(cwd, ["--literal-pathspecs", "diff", ...DIFF_ARGS, "--output", output, ...paths]);
 }
 
-export async function applyPatch(cwd: string, patch: string, threeWay = false): Promise<void> {
-  await git(cwd, ["apply", ...APPLY_ARGS, ...(threeWay ? ["-3"] : []), patch]);
+export async function applyPatch(cwd: string, patch: string): Promise<void> {
+  await git(cwd, ["apply", ...APPLY_ARGS, patch]);
+}
+
+/** List indexed paths that are files or symlinks, not submodule directories. */
+async function indexedFiles(cwd: string, paths: Array<string>): Promise<Array<string>> {
+  const out = await git(cwd, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", ...paths]);
+  return filesFromIndex(out);
+}
+
+function filesFromIndex(out: string): Array<string> {
+  return out
+    .split("\0")
+    .filter((entry) => entry && !entry.startsWith("160000 "))
+    .map((entry) => entry.slice(entry.indexOf("\t") + 1));
+}
+
+const isDirectory = (cwd: string, file: string): boolean =>
+  lstatSync(resolve(cwd, file), { throwIfNoEntry: false })?.isDirectory() ?? false;
+
+function refuseDirectory(path: string): never {
+  throw codedError(
+    "EDIRECTORYREPLACEMENT",
+    `Cannot check out ${JSON.stringify(path)}: an indexed file was replaced by a directory. Move the directory aside first.`,
+  );
+}
+
+/** A forced checkout could delete untracked files in a directory replacing an indexed file. */
+export async function assertCheckoutSafe(cwd: string, paths: Array<string>): Promise<void> {
+  const directories = paths.filter((path) => isDirectory(cwd, path));
+  if (directories.length === 0) {
+    return;
+  }
+  const files = new Set(await indexedFiles(cwd, directories));
+  for (const path of directories) {
+    if (files.has(path)) {
+      refuseDirectory(path);
+    }
+  }
 }
 
 export async function checkout(cwd: string, paths: Array<string>): Promise<void> {
   if (paths.length > 0) {
-    await git(cwd, ["checkout", "-q", "--force", "--", ...paths]);
+    await assertCheckoutSafe(cwd, paths);
+    await git(cwd, ["--literal-pathspecs", "checkout", "-q", "--force", "--", ...paths]);
   }
 }
 
 export async function checkoutTracked(cwd: string): Promise<void> {
+  const out = await git(cwd, ["ls-files", "--stage", "-z", "--", "."]);
   // `git checkout -- .` fails when the index holds no file at all.
-  if (await git(cwd, ["ls-files", "-z", "--", "."])) {
-    await checkout(cwd, ["."]);
+  if (!out) {
+    return;
   }
+  for (const path of filesFromIndex(out)) {
+    if (isDirectory(cwd, path)) {
+      refuseDirectory(path);
+    }
+  }
+  await git(cwd, ["checkout", "-q", "--force", "--", "."]);
 }
 
 export async function removeIntentToAdd(cwd: string): Promise<void> {
