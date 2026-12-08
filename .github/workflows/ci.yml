@@ -1,4 +1,4 @@
-name: Unit Test
+name: CI
 
 on:
   push:
@@ -9,14 +9,11 @@ on:
 permissions: {}
 
 jobs:
-  unit-test:
-    uses: sxzz/workflows/.github/workflows/unit-test.yml@main
-    with:
-      build: ""
-      typecheck: ""
+  ci:
+    uses: sxzz/workflows/.github/workflows/unit-test.yml@4d3c80c383387a7b0679c0dc761466032a15cd48 # vp
 
   # coverage:
-  #   uses: sxzz/workflows/.github/workflows/coverage.yml@main
+  #   uses: sxzz/workflows/.github/workflows/coverage.yml@vp
   #   needs: unit-test
   #   permissions:
   #     id-token: write

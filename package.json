@@ -1,62 +1,67 @@
 {
-  "name": "nano-hooks",
+  "name": "tinyhooks",
   "version": "0.8.0",
-  "description": "A tiny Git hooks manager with a staged-file runner",
-  "keywords": [],
-  "homepage": "https://github.com/keksiqc/nano-hooks#readme",
-  "bugs": "https://github.com/keksiqc/nano-hooks/issues",
+  "description": "A tiny, zero-dependency Git hooks manager with a staged-file runner",
+  "keywords": [
+    "git",
+    "git-hooks",
+    "hooks",
+    "lint-staged",
+    "pre-commit",
+    "staged"
+  ],
+  "homepage": "https://github.com/keksiqc/tinyhooks#readme",
+  "bugs": "https://github.com/keksiqc/tinyhooks/issues",
   "license": "MIT",
   "author": "Keksi <hello@keksi.dev>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/keksiqc/nano-hooks.git"
+    "url": "git+https://github.com/keksiqc/tinyhooks.git"
   },
   "bin": {
-    "nano-hooks": "./src/cli.js"
+    "tinyhooks": "./dist/cli.mjs"
   },
   "files": [
-    "src",
+    "dist",
     "schema.json"
   ],
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.js",
+    ".": "./dist/index.mjs",
     "./package.json": "./package.json",
     "./schema.json": "./schema.json"
   },
   "scripts": {
-    "fmt": "oxfmt",
-    "lint": "oxlint",
-    "lint:fix": "oxlint --fix && oxfmt",
-    "test": "vitest run",
-    "schema": "node scripts/generate-schema.js",
-    "bench": "node bench/running-time/index.js && node bench/size/index.js",
-    "release": "pnpm run lint:fix && pnpm run test && bumpp",
-    "prepare": "nano-hooks"
-  },
-  "dependencies": {
-    "cac": "^7.1.1"
+    "build": "vp pack",
+    "lint": "vp check",
+    "lint:fix": "vp check --fix",
+    "test": "vp test run",
+    "bench": "node bench/running-time.ts && node bench/size.ts",
+    "release": "vp check && vp test && bumpp",
+    "prepare": "node src/cli.ts install",
+    "prepack": "vp pack"
   },
   "devDependencies": {
-    "@interfere/landmines": "^0.3.1",
+    "@cloudflare/oxlint-config": "^0.2.0",
+    "@types/node": "^22.20.7",
     "bumpp": "^12.3.0",
-    "nano-hooks": "link:",
-    "oxfmt": "^0.80.0",
-    "oxlint": "^1.95.0",
-    "vitest": "^5.1.2"
+    "vite-plus": "^1.9.0"
   },
   "engines": {
     "node": "^22 || ^24 || >=26"
   },
   "packageManager": "pnpm@12.23.0",
-  "nano-hooks": {
+  "tinyhooks": {
     "hooks": {
-      "pre-commit": "nano-hooks staged"
+      "pre-commit": "node src/cli.ts staged"
+    },
+    "options": {
+      "parallel": false
     },
     "staged": {
-      "*": "pnpm run fmt",
-      "*.{js,jsx,ts,tsx,mjs,cjs}": "pnpm run lint"
+      "*.{ts,js,json,md,yml,yaml}": "vp fmt --no-error-on-unmatched-pattern",
+      "*.{ts,js}": "vp lint"
     }
   }
 }
