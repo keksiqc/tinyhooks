@@ -4,11 +4,11 @@ import { isAbsolute, normalize, relative, resolve } from "node:path";
 
 import { toCommandList } from "./config.ts";
 import type { Commands } from "./config.ts";
-import { envWithBin, errorMessage, run } from "./exec.ts";
-import { toPosix } from "./git.ts";
-import type { Git, StagedFiles } from "./git.ts";
+import { errorMessage, run } from "./exec.ts";
+import { diffFiles, stagedFiles, toPosix, unstagedFiles } from "./git.ts";
+import type { StagedFiles } from "./git.ts";
 import { createMatcher } from "./glob.ts";
-import type { Failure, Task } from "./progress.ts";
+import type { Failure, Progress } from "./progress.ts";
 
 /** Which files the commands get. Without `diff` or `unstaged` they are the staged files. */
 export interface FileSelection {
@@ -23,7 +23,6 @@ export interface Selected extends StagedFiles {
 }
 
 export async function selectFiles(
-  git: Git,
   root: string,
   { diff, unstaged }: FileSelection,
 ): Promise<Selected> {
@@ -31,10 +30,10 @@ export async function selectFiles(
     throw new Error('Choose either "diff" or "unstaged", not both.');
   }
   if (!diff && !unstaged) {
-    return { ...(await git.stagedFiles()), label: "staged" };
+    return { ...(await stagedFiles(root)), label: "staged" };
   }
 
-  const files = diff ? await git.diffFiles(diff) : await git.unstagedFiles();
+  const files = diff ? await diffFiles(root, diff) : await unstagedFiles(root);
   // A diff between two commits can name files that the working tree no longer has.
   const working = files.filter((file) => existsSync(resolve(root, file)));
   return { changed: [], deleted: [], label: diff ? "changed" : "unstaged", working };
@@ -46,16 +45,6 @@ const PLATFORM_ARG_LENGTHS: Partial<Record<NodeJS.Platform, number>> = {
 };
 const MAX_ARG_LENGTH = (PLATFORM_ARG_LENGTHS[process.platform] ?? 131_072) / 2;
 
-export interface CommandTask extends Task {
-  pattern: string;
-  run: (signal?: AbortSignal) => Promise<void>;
-}
-
-export interface CommandGroup extends Task {
-  fileCount: number;
-  tasks: Array<CommandTask>;
-}
-
 /** Thrown when commands fail. `failures` lists them, and the message is plain text. */
 export class CommandError extends Error {
   override name = "CommandError";
@@ -64,7 +53,7 @@ export class CommandError extends Error {
   constructor(failures: Array<Failure>) {
     super(
       failures
-        .map(({ message, pattern, title }) => `${pattern} > ${title}:\n${message}`)
+        .map(({ command, message, pattern }) => `${pattern} > ${command}:\n${message}`)
         .join("\n\n"),
     );
     this.failures = failures;
@@ -100,30 +89,33 @@ export function chunkFiles(
   return chunks;
 }
 
+export interface CommandGroup {
+  commands: Array<string>;
+  /** Absolute paths. */
+  files: Array<string>;
+  pattern: string;
+}
+
 /**
- * Build a task group per glob pattern in `config`, with a task per command. `files` are
- * relative to `rootPath`, the repository root where commands run, and only those below `cwd`
- * match. A command that exceeds `maxArgLength` runs several times on parts of the files.
+ * The commands and files of each glob pattern in `config` that matches. `files` are relative
+ * to `rootPath`, the repository root, and only those below `cwd` match.
  */
 export function createCommandGroups({
   config,
   cwd,
   files,
-  maxArgLength = MAX_ARG_LENGTH,
   rootPath,
 }: {
   config: Record<string, Commands>;
   cwd: string;
   files: Array<string>;
-  maxArgLength?: number;
   rootPath: string;
 }): Array<CommandGroup> {
   const relativeFiles = files.map((file) =>
     toPosix(normalize(relative(cwd, resolve(rootPath, file)))),
   );
-  const env = envWithBin(cwd);
 
-  return Object.entries(config).map(([pattern, commands]) => {
+  return Object.entries(config).flatMap(([pattern, commands]) => {
     const matches = createMatcher(pattern);
     const matched = relativeFiles
       .filter((file) => {
@@ -131,100 +123,81 @@ export function createCommandGroups({
         return (pattern.startsWith("../") || !outside) && matches(file);
       })
       .map((file) => resolve(cwd, file));
-
-    const lines = matched.length > 0 ? toCommandList(commands) : [];
-    const detail =
-      matched.length > 0
-        ? `${matched.length} ${matched.length > 1 ? "files" : "file"}`
-        : "no files";
-
-    return {
-      detail,
-      fileCount: matched.length,
-      tasks: lines.map((line) => ({
-        pattern,
-        run: async (signal?: AbortSignal) => {
-          for (const chunk of chunkFiles(matched, line.length, maxArgLength)) {
-            await run("sh", ["-c", `${line} "$@"`, "sh", ...chunk], {
-              cwd: rootPath,
-              env,
-              signal,
-            });
-          }
-        },
-        title: line,
-      })),
-      title: pattern,
-    };
+    return matched.length > 0
+      ? [{ commands: toCommandList(commands), files: matched, pattern }]
+      : [];
   });
 }
 
-async function runCommands(group: CommandGroup, signal?: AbortSignal) {
-  const failures: Array<Failure> = [];
-  let failed = false;
+export interface RunGroupsOptions {
+  /** The first failure aborts the rest. */
+  bail?: boolean;
+  /** Where the commands run. */
+  cwd: string;
+  env?: NodeJS.ProcessEnv;
+  /** A command that exceeds it runs several times on parts of the files. */
+  maxArgLength?: number;
+  onProgress?: (progress: Progress) => void;
+  /** Run the groups side by side. */
+  parallel?: boolean;
+  /** The step that the progress of each command names. */
+  step?: string;
+}
 
-  for (const task of group.tasks) {
-    if (failed || signal?.aborted) {
-      task.state = "warn";
-      continue;
-    }
-
-    task.state = "run";
-    try {
-      await task.run(signal);
-      task.state = "done";
-    } catch (error) {
-      if (signal?.aborted) {
-        task.state = "warn";
-        continue;
+async function runGroup(
+  { commands, files, pattern }: CommandGroup,
+  { cwd, env, maxArgLength, onProgress, step = "Running tasks" }: RunGroupsOptions,
+  signal?: AbortSignal,
+): Promise<Failure | undefined> {
+  let failure: Failure | undefined;
+  for (const command of commands) {
+    let state: Progress["state"] = "skip";
+    if (!failure && !signal?.aborted) {
+      try {
+        for (const chunk of chunkFiles(files, command.length, maxArgLength)) {
+          await run("sh", ["-c", `${command} "$@"`, "sh", ...chunk], { cwd, env, signal });
+        }
+        state = "done";
+      } catch (error) {
+        // A command that `bail` stopped did not fail on its own.
+        if (!signal?.aborted) {
+          state = "fail";
+          failure = { command, message: errorMessage(error).trim(), pattern };
+        }
       }
-      failed = true;
-      task.state = "fail";
-      failures.push({
-        message: errorMessage(error).trim(),
-        pattern: task.pattern,
-        title: task.title,
-      });
     }
+    onProgress?.({ command, files: files.length, pattern, state, step });
   }
-
-  return failures;
+  return failure;
 }
 
 /**
- * Run the groups side by side, or one by one with `parallel: false` (do that when patterns can
- * match the same file and a command changes files). With `bail`, the first failure aborts the
- * rest. Throws a `CommandError` if any command failed.
+ * Run the commands of every group. Use `parallel: false` when patterns can match the same file
+ * and a command changes files. Throws a `CommandError` if any command failed.
  */
 export async function runCommandGroups(
   groups: Array<CommandGroup>,
-  { bail = false, parallel = true }: { bail?: boolean; parallel?: boolean } = {},
+  options: RunGroupsOptions,
 ): Promise<void> {
-  const controller = bail ? new AbortController() : undefined;
+  const controller = options.bail ? new AbortController() : undefined;
   const failures: Array<Failure> = [];
 
-  const runGroup = async (group: CommandGroup) => {
-    if (!group.fileCount || controller?.signal.aborted) {
-      group.state = "warn";
+  const start = async (group: CommandGroup) => {
+    if (controller?.signal.aborted) {
       return;
     }
-
-    group.state = "run";
-    const failed = await runCommands(group, controller?.signal);
-    if (failed.length > 0) {
-      group.state = "fail";
-      failures.push(...failed);
+    const failure = await runGroup(group, options, controller?.signal);
+    if (failure) {
+      failures.push(failure);
       controller?.abort();
-    } else {
-      group.state = controller?.signal.aborted ? "warn" : "done";
     }
   };
 
-  if (parallel) {
-    await Promise.all(groups.map((group) => runGroup(group)));
+  if (options.parallel ?? true) {
+    await Promise.all(groups.map((group) => start(group)));
   } else {
     for (const group of groups) {
-      await runGroup(group);
+      await start(group);
     }
   }
 

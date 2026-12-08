@@ -1,16 +1,16 @@
-// What each command does, as functions. `cli.ts` is the command line over them.
+// What each command does, as functions that never print. `cli.ts` is the command line over
+// them.
 import { spawn } from "node:child_process";
 import { join, relative, resolve } from "node:path";
 
-import { EmptyCommitError, runWithBackup } from "./backup.ts";
+import { runWithBackup } from "./backup.ts";
 import { formatValidHooks, isHookName, loadConfig, resolveSettings } from "./config.ts";
 import type { Commands, StagedSettings } from "./config.ts";
-import { envWithBin, errorMessage } from "./exec.ts";
-import { createGit, realPath, toPosix } from "./git.ts";
+import { envWithBin } from "./exec.ts";
+import { hooksInfo, realPath, repoPaths, toplevel, toPosix } from "./git.ts";
 import { commandScript, installManagedHooks, removeManagedHooks } from "./hooks.ts";
-import { createRenderer, log } from "./progress.ts";
-import type { Stream } from "./progress.ts";
-import { CommandError, createCommandGroups, runCommandGroups, selectFiles } from "./staged.ts";
+import type { Progress } from "./progress.ts";
+import { createCommandGroups, runCommandGroups, selectFiles } from "./staged.ts";
 import type { FileSelection } from "./staged.ts";
 
 export interface InstallResult {
@@ -24,7 +24,7 @@ export interface InstallResult {
 
 async function relativeRoot(projectRoot: string) {
   try {
-    const top = await createGit(projectRoot).toplevel();
+    const top = await toplevel(projectRoot);
     return toPosix(relative(realPath(top), realPath(projectRoot)));
   } catch {
     return "";
@@ -42,7 +42,7 @@ export async function install({
   cwd = process.cwd(),
 }: { config?: string; cwd?: string } = {}): Promise<InstallResult> {
   const projectRoot = resolve(cwd);
-  const { dir: hooksDir, external } = await createGit(projectRoot).hooksInfo();
+  const { dir: hooksDir, external } = await hooksInfo(projectRoot);
   const { hooks, preserveUnused } = await loadConfig(projectRoot, { file: config });
   const binDir = toPosix(join(await relativeRoot(projectRoot), "node_modules", ".bin"));
   const { hasForeignEntries, installed, removed, skipped } = installManagedHooks({
@@ -66,7 +66,7 @@ export async function install({
 export async function uninstall({ cwd = process.cwd() }: { cwd?: string } = {}): Promise<{
   removed: Array<string>;
 }> {
-  const { dir } = await createGit(resolve(cwd)).hooksInfo();
+  const { dir } = await hooksInfo(resolve(cwd));
   const { removed } = removeManagedHooks(dir);
   return { removed };
 }
@@ -101,21 +101,34 @@ export async function runHook(
   });
 }
 
-async function runStagedTasks({
+export interface StagedOptions extends FileSelection, Partial<StagedSettings> {
+  config?: Record<string, Commands>;
+  cwd?: string;
+  /** Gets each step and command as it ends. */
+  onProgress?: (progress: Progress) => void;
+}
+
+export interface StagedResult {
+  /** How many files were selected. */
+  files: number;
+  label: "changed" | "staged" | "unstaged";
+  /** Whether a pattern matched one of them, so that commands ran. */
+  matched: boolean;
+}
+
+/**
+ * Run the commands of `config` (glob pattern to command or list of commands) on the staged
+ * files below `cwd`, or on the files that `unstaged` or `diff` select. Rejects when a command
+ * or a step fails, with an `AggregateError` that holds one error per failure.
+ */
+export async function runStaged({
   config,
-  cwd,
-  quiet,
-  selection,
-  settings,
-  stream,
-}: {
-  config: Record<string, Commands> | undefined;
-  cwd: string;
-  quiet: boolean;
-  selection: FileSelection;
-  settings: Partial<StagedSettings>;
-  stream: Stream;
-}): Promise<void> {
+  cwd = process.cwd(),
+  diff,
+  onProgress,
+  unstaged,
+  ...settings
+}: StagedOptions = {}): Promise<StagedResult> {
   if (!config) {
     throw new Error(
       'No staged tasks configured. Add a "staged" key to your tinyhooks configuration.',
@@ -123,104 +136,37 @@ async function runStagedTasks({
   }
 
   const projectDir = realPath(cwd);
-  const paths = await createGit(projectDir).getGitPaths();
+  const paths = await repoPaths(projectDir);
   if (!paths) {
     throw new Error("Not a git repository.");
   }
 
   const { gitDir, root } = paths;
-  const git = createGit(root);
-  const { changed, deleted, label, working } = await selectFiles(git, root, selection);
-  const info = (message: string) => {
-    if (!quiet) {
-      log.info(message, stream);
-    }
-  };
-  if (working.length === 0) {
-    info(`No ${label} files found.`);
-    return;
-  }
-
+  const { changed, deleted, label, working } = await selectFiles(root, { diff, unstaged });
+  // Patterns match relative to cwd. Git protects and restages staged paths across the repo.
   const groups = createCommandGroups({ config, cwd: projectDir, files: working, rootPath: root });
-  if (!groups.some((group) => group.fileCount > 0)) {
-    info("No files match any configured task.");
-    return;
+  const result = { files: working.length, label, matched: groups.length > 0 };
+  if (!result.matched) {
+    return result;
   }
 
   const { allowEmpty, bail, parallel, restage } = resolveSettings(settings);
-  const renderer = createRenderer(stream, {
-    isTTY: Boolean(stream.isTTY) && !process.env.CI,
-    quiet,
+  await runWithBackup({
+    allowEmpty,
+    execute: () =>
+      runCommandGroups(groups, {
+        bail,
+        cwd: root,
+        env: envWithBin(projectDir),
+        onProgress,
+        parallel,
+        step: `Running tasks for ${label} files`,
+      }),
+    gitDir,
+    hidePaths: [...changed, ...deleted],
+    onProgress,
+    restagePaths: restage && label === "staged" ? working : undefined,
+    root,
   });
-  try {
-    // Patterns match relative to cwd. Git protects and restages staged paths across the repo.
-    await runWithBackup({
-      allowEmpty,
-      execute: { run: () => runCommandGroups(groups, { bail, parallel }), tasks: groups },
-      git,
-      gitDir,
-      hidePaths: [...changed, ...deleted],
-      label,
-      onStep: (step) => renderer.start(step),
-      restagePaths: restage && label === "staged" ? working : undefined,
-    });
-  } finally {
-    renderer.stop();
-  }
-}
-
-const ALLOW_EMPTY_FLAG = "--allow-empty";
-
-export interface RunStagedOptions extends FileSelection, Partial<StagedSettings> {
-  config?: Record<string, Commands>;
-  cwd?: string;
-  /** Hide the progress. */
-  quiet?: boolean;
-  stream?: Stream;
-}
-
-const advise = (error: unknown) =>
-  error instanceof EmptyCommitError
-    ? new Error(`${error.message} Use ${ALLOW_EMPTY_FLAG} to allow it.`, { cause: error })
-    : error;
-
-function report(error: unknown, stream: Stream) {
-  if (error instanceof CommandError) {
-    log.failures(error.failures, stream);
-  } else {
-    log.error(errorMessage(error), stream);
-  }
-}
-
-/**
- * Run the commands of `config` (glob pattern to command or list of commands) on the staged
- * files below `cwd`, or on the files that `unstaged` or `diff` select. Failures go to `stream`
- * and are rethrown, as an `AggregateError` when several steps failed.
- */
-export async function runStaged({
-  config,
-  cwd = process.cwd(),
-  diff,
-  quiet = false,
-  stream = process.stderr,
-  unstaged,
-  ...settings
-}: RunStagedOptions = {}): Promise<void> {
-  try {
-    await runStagedTasks({
-      config,
-      cwd,
-      quiet,
-      selection: { diff, unstaged },
-      settings,
-      stream,
-    });
-  } catch (error) {
-    const errors: Array<unknown> = error instanceof AggregateError ? error.errors : [error];
-    const causes = errors.map((cause) => advise(cause));
-    for (const cause of causes) {
-      report(cause, stream);
-    }
-    throw error instanceof AggregateError ? new AggregateError(causes, error.message) : causes[0];
-  }
+  return result;
 }

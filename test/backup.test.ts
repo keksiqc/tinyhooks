@@ -6,8 +6,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { runWithBackup } from "../src/backup.ts";
 import type { BackupOptions } from "../src/backup.ts";
-import { createGit } from "../src/git.ts";
-import type { Task } from "../src/progress.ts";
+import { stagedFiles } from "../src/git.ts";
+import type { Progress } from "../src/progress.ts";
 import { FMT, tinyWith, testRepo } from "./helpers.ts";
 import type { Repo } from "./helpers.ts";
 
@@ -24,16 +24,15 @@ async function work(
   execute: () => Promise<void> | void,
   options: Partial<BackupOptions> = {},
 ) {
-  const git = createGit(r.dir);
-  const { working, changed, deleted } = await git.stagedFiles();
-  const steps: Array<Task> = [];
+  const { working, changed, deleted } = await stagedFiles(r.dir);
+  const steps: Array<Progress> = [];
   const promise = runWithBackup({
-    git,
+    execute: async () => execute(),
     gitDir: join(r.dir, ".git"),
     hidePaths: [...changed, ...deleted],
+    onProgress: (step) => steps.push(step),
     restagePaths: working,
-    execute: { tasks: [], run: async () => execute() },
-    onStep: (step) => steps.push(step),
+    root: r.dir,
     ...options,
   });
   return { promise, steps };
@@ -80,10 +79,9 @@ describe("runWithBackup", () => {
     const { promise, steps } = await work(r, async () => {});
     await promise;
 
-    expect(steps.map((step) => step.title)).toEqual([
+    expect(steps.map(({ step }) => step)).toEqual([
       "Preparing tinyhooks",
       "Backing up unstaged changes for staged files",
-      "Running tasks for staged files",
       "Applying modifications from tasks",
       "Restoring unstaged changes for staged files",
       "Cleaning up recovery files",
@@ -199,7 +197,7 @@ process.exit(1);`,
     expect(messages[1]).toContain(patchPaths(r).unstaged);
     expect(existsSync(patchPaths(r).original)).toBe(true);
     expect(existsSync(patchPaths(r).unstaged)).toBe(true);
-    expect(steps.map((step) => step.title)).not.toContain("Cleaning up recovery files");
+    expect(steps.map(({ step }) => step)).not.toContain("Cleaning up recovery files");
   });
 
   it("reports a cleanup failure next to the earlier errors", async () => {
@@ -234,7 +232,7 @@ process.exit(1);`,
     await errorsOf(promise);
 
     expect(ran).toBe(false);
-    expect(steps.map((step) => step.title)).toEqual(["Preparing tinyhooks"]);
+    expect(steps.map(({ step }) => step)).toEqual(["Preparing tinyhooks"]);
     expect(r.git("diff", "--cached", "--name-only")).toBe("a.js\n");
     expect(existsSync(join(r.dir, ".git", "tinyhooks.patch"))).toBe(false);
   });

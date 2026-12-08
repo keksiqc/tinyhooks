@@ -1,245 +1,212 @@
-import { existsSync, readFileSync, symlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { PassThrough } from "node:stream";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 
-import { runStaged } from "../src/api.ts";
-import type { RunStagedOptions } from "../src/api.ts";
-import { FAIL, FMT, MARK, RESET, testRepo, testTempDir } from "./helpers.ts";
+import { envWithBin } from "../src/exec.ts";
+import type { Progress } from "../src/progress.ts";
+import { CommandError, chunkFiles, createCommandGroups, runCommandGroups } from "../src/staged.ts";
+import type { RunGroupsOptions } from "../src/staged.ts";
+import { testTempDir } from "./helpers.ts";
 
-const repo = (files: Record<string, string>, options?: { dirName?: string }) =>
-  testRepo(
-    { "fmt.js": FMT, "fail.js": FAIL, "reset.js": RESET, "mark.js": MARK, ...files },
-    options,
-  );
-
-function run(r: { dir: string }, options: RunStagedOptions = {}) {
-  return runStaged({ cwd: r.dir, quiet: true, stream: new PassThrough(), ...options });
-}
-
-async function failure(promise: Promise<void>) {
-  try {
-    await promise;
-  } catch (error) {
-    return (error instanceof AggregateError ? error.errors : [error]).map(String).join("\n");
-  }
-  throw new Error("expected runStaged to reject");
-}
-
-const FMT_JS = { "*.js": "node fmt.js" };
-
-describe("runStaged", () => {
-  it("runs commands only on matching staged files", async () => {
-    const r = repo({ "a.js": "one\n", "b.css": "two\n" });
-    r.write("a.js", "uno\n");
-    r.write("b.css", "dos\n");
-    r.git("add", "a.js", "b.css");
-
-    await run(r, { config: FMT_JS });
-
-    expect(r.git("show", ":a.js")).toBe("UNO\n");
-    expect(r.git("show", ":b.css")).toBe("dos\n");
-    expect(r.read("b.css")).toBe("dos\n");
+describe("chunkFiles", () => {
+  it("keeps all files in one chunk when they fit", () => {
+    expect(chunkFiles(["a", "b", "c"], 10, 100)).toEqual([["a", "b", "c"]]);
   });
 
-  it("re-adds formatter-modified files to the index", async () => {
-    const r = repo({ "a.js": "one\n" });
-    r.write("a.js", "uno\n");
-    r.git("add", "a.js");
-
-    await run(r, { config: FMT_JS });
-
-    expect(r.git("diff", "--name-only")).toBe("");
-    expect(r.git("diff", "--cached", "--name-only")).toBe("a.js\n");
+  it("starts a new chunk when the next file does not fit", () => {
+    expect(chunkFiles(["aaaa", "bbbb", "cccc", "dddd", "eeee"], 10, 24)).toEqual([
+      ["aaaa", "bbbb"],
+      ["cccc", "dddd"],
+      ["eeee"],
+    ]);
   });
 
-  it("keeps unstaged hunks of partially staged files", async () => {
-    const r = repo({ "a.js": "one\ntwo\nthree\n" });
-    r.write("a.js", "uno\ntwo\nthree\n");
-    r.git("add", "a.js");
-    r.write("a.js", "uno\ntwo\ntres\n");
-
-    await run(r, { config: FMT_JS });
-
-    expect(r.git("show", ":a.js")).toBe("UNO\ntwo\nthree\n");
-    expect(r.read("a.js")).toBe("UNO\ntwo\ntres\n");
+  it("puts a file that is too long on its own", () => {
+    expect(chunkFiles(["a", "long-file-name", "b"], 5, 10)).toEqual([
+      ["a"],
+      ["long-file-name"],
+      ["b"],
+    ]);
   });
 
-  it("rolls back everything when a command fails", async () => {
-    const r = repo({ "a.js": "one\ntwo\nthree\n" });
-    r.write("a.js", "uno\ntwo\nthree\n");
-    r.git("add", "a.js");
-    r.write("a.js", "uno\ntwo\ntres\n");
-    const before = {
-      status: r.git("status", "--porcelain"),
-      index: r.git("show", ":a.js"),
-      file: r.read("a.js"),
-    };
-
-    await failure(run(r, { config: { "*.js": ["node fmt.js", "node fail.js"] } }));
-
-    expect(r.git("status", "--porcelain")).toBe(before.status);
-    expect(r.git("show", ":a.js")).toBe(before.index);
-    expect(r.read("a.js")).toBe(before.file);
-  });
-
-  it("prevents an empty commit unless allowEmpty", async () => {
-    const r = repo({ "a.js": "x\n" });
-    r.write("a.js", "y\n");
-    r.git("add", "a.js");
-    const config = { "*.js": "node reset.js" };
-
-    expect(await failure(run(r, { config }))).toContain("Use --allow-empty to allow it");
-
-    r.write("a.js", "y\n");
-    r.git("add", "a.js");
-    await run(r, { config, allowEmpty: true });
-  });
-
-  it("does nothing when no staged file matches", async () => {
-    const r = repo({ "a.css": "one\n" });
-    r.write("a.css", "uno\n");
-    r.git("add", "a.css");
-
-    await run(r, { config: { "*.js": "node mark.js" } });
-
-    expect(existsSync(join(r.dir, "marker"))).toBe(false);
-    expect(existsSync(join(r.dir, ".git", "tinyhooks.patch"))).toBe(false);
-  });
-
-  it("rejects with a config message when no config exists", async () => {
-    const r = repo({ "a.js": "one\n" });
-    r.write("a.js", "uno\n");
-    r.git("add", "a.js");
-
-    expect(await failure(run(r))).toMatch(/No staged tasks configured/u);
-  });
-
-  it("leaves the changes of the commands out of the index with restage: false", async () => {
-    const r = repo({ "a.js": "one\n" });
-    r.write("a.js", "uno\n");
-    r.git("add", "a.js");
-
-    await run(r, { config: FMT_JS, restage: false });
-
-    expect(r.git("show", ":a.js")).toBe("uno\n");
-    expect(r.read("a.js")).toBe("UNO\n");
-  });
-
-  it("matches tasks in the sub-package and protects and restages files across the repo", async () => {
-    const r = repo({
-      "packages/a/x.js": "one\nkeep\nlast\n",
-      "packages/b/y.js": "two\nkeep\nlast\n",
-      "edit-related.js": `const fs = require("node:fs");
-const file = "packages/b/y.js";
-const content = fs.readFileSync(file, "utf8");
-fs.writeFileSync("observed.txt", content);
-fs.writeFileSync(file, content.replace("dos", "related"));
-`,
-    });
-    r.write("packages/a/x.js", "uno\nkeep\nlast\n");
-    r.write("packages/b/y.js", "dos\nkeep\nlast\n");
-    r.git("add", "packages/a/x.js", "packages/b/y.js");
-    r.write("packages/a/x.js", "uno\nkeep\nunstaged a\n");
-    r.write("packages/b/y.js", "dos\nkeep\nunstaged b\n");
-
-    await run(r, {
-      cwd: join(r.dir, "packages/a"),
-      config: { "*.js": ["node fmt.js", "node edit-related.js"] },
-    });
-
-    expect(r.read("observed.txt")).toBe("dos\nkeep\nlast\n");
-    expect(r.git("show", ":packages/a/x.js")).toBe("UNO\nkeep\nlast\n");
-    expect(r.git("show", ":packages/b/y.js")).toBe("related\nkeep\nlast\n");
-    expect(r.read("packages/a/x.js")).toBe("UNO\nkeep\nunstaged a\n");
-    expect(r.read("packages/b/y.js")).toBe("related\nkeep\nunstaged b\n");
-  });
-
-  it("does nothing for a deletion-only commit", async () => {
-    const r = repo({ "a.js": "one\n" });
-    r.git("rm", "-q", "a.js");
-
-    await run(r, { config: { "*.js": "node mark.js" } });
-
-    expect(existsSync(join(r.dir, "marker"))).toBe(false);
-    expect(r.git("ls-files", "a.js")).toBe("");
-  });
-
-  it("formats the new path of a rename-only commit", async () => {
-    const r = repo({ "a.js": "one\n" });
-    r.git("mv", "a.js", "c.js");
-
-    await run(r, { config: FMT_JS });
-
-    expect(r.git("show", ":c.js")).toBe("ONE\n");
-    expect(r.git("ls-files", "a.js")).toBe("");
-  });
-
-  it("works when cwd is not the canonical path (symlink, Windows short name)", async () => {
-    const r = repo({ "a.js": "one\n" });
-    const link = join(dirname(r.dir), "link");
-    symlinkSync(r.dir, link, "junction");
-    r.write("a.js", "uno\n");
-    r.git("add", "a.js");
-
-    await run(r, { cwd: link, config: FMT_JS });
-
-    expect(r.git("show", ":a.js")).toBe("UNO\n");
-  });
-
-  it("passes filenames with spaces as single arguments", async () => {
-    const r = repo({ "my file.js": "one\n" });
-    r.write("my file.js", "uno\n");
-    r.git("add", "my file.js");
-
-    await run(r, { config: FMT_JS });
-
-    expect(r.git("show", ":my file.js")).toBe("UNO\n");
+  it("returns no chunks without files", () => {
+    expect(chunkFiles([], 5, 10)).toEqual([]);
   });
 });
 
-describe("runStaged conflicts and bad configs", () => {
-  it("reports a merge conflict when unstaged changes cannot be restored", async () => {
-    const r = repo({ "a.js": "one\ntwo\nthree\n" });
-    r.write("a.js", "uno\ntwo\nthree\n");
-    r.git("add", "a.js");
-    r.write("a.js", "uno-x\ntwo\nthree\n");
+const read = (dir: string) => readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n");
 
-    const message = await failure(run(r, { config: FMT_JS }));
+function setup() {
+  const { dir } = testTempDir();
+  writeFileSync(
+    join(dir, "count.js"),
+    `require("node:fs").appendFileSync("calls.log", process.argv.length - 2 + "\\n");\n`,
+  );
+  return dir;
+}
 
-    expect(message).toContain("A merge conflict occurred");
-    expect(r.read("a.js")).toContain("uno-x");
-    expect(r.git("ls-files", "--unmerged")).not.toBe("");
-    for (const patch of ["tinyhooks.patch", "tinyhooks_partial.patch"]) {
-      expect(existsSync(join(r.dir, ".git", patch))).toBe(true);
-      expect(message).toContain(patch);
-    }
+describe("createCommandGroups", () => {
+  it("keeps only the patterns that match a file below cwd", () => {
+    const dir = setup();
+
+    const groups = createCommandGroups({
+      config: { "*.css": "b", "*.js": ["a", "c"] },
+      cwd: join(dir, "sub"),
+      files: ["sub/in.js", "out.js", "out.css"],
+      rootPath: dir,
+    });
+
+    expect(groups).toEqual([
+      { commands: ["a", "c"], files: [join(dir, "sub", "in.js")], pattern: "*.js" },
+    ]);
+  });
+});
+
+/** Run one command on `files` in a fresh directory and give what it logged. */
+async function calls(
+  command: string,
+  files: Array<string>,
+  options: Partial<RunGroupsOptions> = {},
+) {
+  const dir = setup();
+  const groups = createCommandGroups({
+    config: { "*.js": command },
+    cwd: dir,
+    files,
+    rootPath: dir,
+  });
+  await runCommandGroups(groups, { cwd: dir, ...options });
+  return read(dir);
+}
+
+describe("running a command", () => {
+  it("runs it once per chunk of files", async () => {
+    const dir = setup();
+    const files = ["a.js", "b.js", "c.js", "d.js", "e.js"];
+    const groups = createCommandGroups({
+      config: { "*.js": "node count.js" },
+      cwd: dir,
+      files,
+      rootPath: dir,
+    });
+
+    await runCommandGroups(groups, {
+      cwd: dir,
+      maxArgLength: "node count.js".length + 2 * (dir.length + 6) + 8,
+    });
+
+    expect(read(dir)).toEqual(["2", "2", "1"]);
   });
 
-  it("refuses to run while recovery patches from an earlier run exist", async () => {
-    const r = repo({ "a.js": "one\ntwo\nthree\n" });
-    r.write("a.js", "uno\ntwo\nthree\n");
-    r.git("add", "a.js");
-    r.write("a.js", "uno-x\ntwo\nthree\n");
-    await failure(run(r, { config: FMT_JS }));
-    r.write("a.js", "resolved\ntwo\nthree\n");
-    r.git("add", "a.js");
-    const patch = readFileSync(join(r.dir, ".git", "tinyhooks_partial.patch"), "utf8");
-    const status = r.git("status", "--porcelain");
-    const worktree = r.read("a.js");
-
-    const message = await failure(run(r, { config: FMT_JS }));
-
-    expect(message).toContain("tinyhooks_partial.patch");
-    expect(readFileSync(join(r.dir, ".git", "tinyhooks_partial.patch"), "utf8")).toBe(patch);
-    expect(r.git("status", "--porcelain")).toBe(status);
-    expect(r.read("a.js")).toBe(worktree);
+  it("uses a shell and keeps a file name with spaces in one piece", async () => {
+    expect(await calls("COUNT=1 node count.js", ["a b.js"])).toEqual(["1"]);
   });
 
-  it("rejects outside a git repository", async () => {
-    const { dir } = testTempDir();
+  it("finds a tool in node_modules/.bin of a parent directory", async () => {
+    const dir = setup();
+    const bin = join(dir, "node_modules", ".bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "mytool"), `#!/bin/sh\necho 1 >> calls.log\n`, { mode: 0o755 });
+    const sub = join(dir, "sub");
+    mkdirSync(sub);
+    const groups = createCommandGroups({
+      config: { "*.js": "mytool" },
+      cwd: sub,
+      files: ["sub/a.js"],
+      rootPath: dir,
+    });
 
-    expect(await failure(run({ dir }, { config: FMT_JS }))).toContain("Not a git repository");
+    await runCommandGroups(groups, { cwd: dir, env: envWithBin(sub) });
+
+    expect(read(dir)).toEqual(["1"]);
+  });
+});
+
+const group = (pattern: string, ...commands: Array<string>) => ({
+  commands,
+  files: ["x"],
+  pattern,
+});
+
+/** Two groups that each log their start and end. */
+async function order(options: Partial<RunGroupsOptions>) {
+  const dir = setup();
+  writeFileSync(
+    join(dir, "slow.js"),
+    `const fs = require("node:fs");
+const log = (text) => fs.appendFileSync("calls.log", text + " " + process.argv[2] + "\\n");
+log("start");
+setTimeout(() => log("end"), 300);
+`,
+  );
+  await runCommandGroups([group("a", "node slow.js a"), group("b", "node slow.js b")], {
+    cwd: dir,
+    ...options,
+  });
+  return read(dir).map((line) => line.split(" ")[0]);
+}
+
+describe("runCommandGroups", () => {
+  it("runs the groups side by side by default", async () => {
+    expect(await order({})).toEqual(["start", "start", "end", "end"]);
+  });
+
+  it("runs the groups one after the other with parallel: false", async () => {
+    expect(await order({ parallel: false })).toEqual(["start", "end", "start", "end"]);
+  });
+});
+
+/** Run a failing list and a passing list and collect what they report. */
+async function outcomes(options: Partial<RunGroupsOptions>) {
+  const events: Array<Progress> = [];
+  let error: unknown;
+  try {
+    await runCommandGroups(
+      [group("*.js", "true", "echo broke >&2; false", "true"), group("*.css", "true")],
+      { cwd: testTempDir().dir, onProgress: (event) => events.push(event), ...options },
+    );
+  } catch (error_) {
+    error = error_;
+  }
+  assert(error instanceof CommandError);
+  return { error, states: events.map(({ pattern, state }) => `${pattern} ${state}`) };
+}
+
+describe("outcomes", () => {
+  it("skips the rest of a failed command list and runs the other groups", async () => {
+    const { error, states } = await outcomes({ parallel: false });
+
+    expect(states).toEqual(["*.js done", "*.js fail", "*.js skip", "*.css done"]);
+    expect(error.failures).toEqual([
+      { command: "echo broke >&2; false", message: "broke", pattern: "*.js" },
+    ]);
+    expect(error.message).toBe("*.js > echo broke >&2; false:\nbroke");
+  });
+
+  it("does not start the later groups after a failure with bail", async () => {
+    const { states } = await outcomes({ bail: true, parallel: false });
+
+    expect(states).toEqual(["*.js done", "*.js fail", "*.js skip"]);
+  });
+
+  it("stops a running command of another group with bail", async () => {
+    const events: Array<Progress> = [];
+    const started = Date.now();
+
+    await expect(
+      runCommandGroups(
+        [
+          { commands: ["sleep 0.1; false"], files: ["x"], pattern: "fails" },
+          { commands: ["exec sleep 5 #"], files: ["x"], pattern: "slow" },
+        ],
+        { bail: true, cwd: testTempDir().dir, onProgress: (event) => events.push(event) },
+      ),
+    ).rejects.toThrow(CommandError);
+    await sleep(0);
+
+    expect(Date.now() - started).toBeLessThan(4000);
+    expect(events.find(({ pattern }) => pattern === "slow")?.state).toBe("skip");
   });
 });

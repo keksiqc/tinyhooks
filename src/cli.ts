@@ -7,10 +7,12 @@ import { parseArgs } from "node:util";
 
 import { install, runHook, runStaged, uninstall } from "./api.ts";
 import type { InstallResult } from "./api.ts";
+import { EmptyCommitError } from "./backup.ts";
 import { loadConfig, resolveSettings } from "./config.ts";
 import { errorMessage } from "./exec.ts";
 import { NotGitRepositoryError } from "./git.ts";
 import { log } from "./progress.ts";
+import { CommandError } from "./staged.ts";
 
 const GLOBAL_OPTIONS = {
   config: { short: "c", type: "string" },
@@ -173,6 +175,20 @@ function runCommand([hook, ...rest]: Array<string>, config: string | undefined) 
   return runHook(hook, { config });
 }
 
+/** Print what went wrong in a staged run. */
+function reportFailure(error: unknown) {
+  const causes: Array<unknown> = error instanceof AggregateError ? error.errors : [error];
+  for (const cause of causes) {
+    if (cause instanceof CommandError) {
+      log.failures(cause.failures);
+    } else if (cause instanceof EmptyCommitError) {
+      log.error(`${cause.message} Use --allow-empty to allow it.`);
+    } else {
+      log.error(errorMessage(cause));
+    }
+  }
+}
+
 async function stagedCommand({ args, flags, values }: ReturnType<typeof parse>) {
   const diff = flags.diff ? args : undefined;
   rejectExtra(diff ? args.slice(2) : args);
@@ -191,14 +207,18 @@ async function stagedCommand({ args, flags, values }: ReturnType<typeof parse>) 
   // Ctrl+C reaches the commands too. Stay alive to restore the files after they stop.
   process.on("SIGINT", () => {});
   try {
-    await runStaged({
+    const { files, label, matched } = await runStaged({
       ...settings,
       config: loaded.staged,
       diff,
-      quiet: flags.quiet,
+      onProgress: flags.quiet ? undefined : log.progress,
       unstaged: flags.unstaged,
     });
-  } catch {
+    if (!matched && !flags.quiet) {
+      log.info(files === 0 ? `No ${label} files found.` : "No files match any configured task.");
+    }
+  } catch (error) {
+    reportFailure(error);
     return 1;
   }
   return 0;

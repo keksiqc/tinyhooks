@@ -3,7 +3,6 @@ import { constants, copyFileSync, existsSync, renameSync, realpathSync, rmSync }
 import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 
 import { errorMessage, run } from "./exec.ts";
-import type { RunOptions } from "./exec.ts";
 
 /** The real path of `path`. A part that does not exist yet keeps its name. */
 export function realPath(path: string): string {
@@ -36,8 +35,6 @@ const DIFF_ARGS = [
   "--submodule=short",
 ];
 
-type Exec = (args: Array<string>, options?: RunOptions) => Promise<string>;
-
 export interface IndexSnapshot {
   restore: () => void;
 }
@@ -49,30 +46,17 @@ export interface StagedFiles {
   working: Array<string>;
 }
 
-export interface Git {
-  add: (paths: Array<string>) => Promise<void>;
-  apply: (patch: string, options?: { threeWay?: boolean }) => Promise<void>;
-  checkout: (paths: Array<string>) => Promise<void>;
-  checkoutTracked: () => Promise<void>;
-  diff: (output: string, files?: Array<string>) => Promise<void>;
-  diffFiles: (refs: Array<string>) => Promise<Array<string>>;
-  getGitPaths: () => Promise<{ gitDir: string; root: string } | undefined>;
-  hooksInfo: () => Promise<{ dir: string; external: boolean }>;
-  removeIntentToAdd: () => Promise<void>;
-  snapshotIndex: (path: string) => Promise<IndexSnapshot>;
-  stagedFiles: () => Promise<StagedFiles>;
-  toplevel: () => Promise<string>;
-  unstagedFiles: () => Promise<Array<string>>;
-  wouldChange: (paths: Array<string>) => Promise<boolean>;
-}
-
 /** Thrown when a command needs a git repository and the directory is not inside one. */
 export class NotGitRepositoryError extends Error {
   override name = "NotGitRepositoryError";
 }
 
-async function readStatus(exec: Exec) {
-  const raw = await exec(["status", "-z", "-u"], { env: { GIT_OPTIONAL_LOCKS: "0" } });
+/** Run git in `cwd` and give its output. */
+const git = (cwd: string, args: Array<string>, env?: NodeJS.ProcessEnv): Promise<string> =>
+  run("git", args, { cwd, env });
+
+async function readStatus(cwd: string) {
+  const raw = await git(cwd, ["status", "-z", "-u"], { GIT_OPTIONAL_LOCKS: "0" });
   const fields = raw.split("\0");
   const entries: Array<{ path: string; x: string; y: string }> = [];
 
@@ -94,12 +78,12 @@ async function readStatus(exec: Exec) {
   return entries.filter((entry) => !entry.path.endsWith("/"));
 }
 
-async function readStagedFiles(exec: Exec): Promise<StagedFiles> {
+export async function stagedFiles(cwd: string): Promise<StagedFiles> {
   const working = new Set<string>();
   const changed: Array<string> = [];
   const deleted: Array<string> = [];
 
-  for (const { path, x, y } of await readStatus(exec)) {
+  for (const { path, x, y } of await readStatus(cwd)) {
     if (!"AMRC".includes(x) || working.has(path)) {
       continue;
     }
@@ -116,14 +100,14 @@ async function readStagedFiles(exec: Exec): Promise<StagedFiles> {
 }
 
 /** Files with changes that are not staged, including untracked ones. */
-async function readUnstagedFiles(exec: Exec): Promise<Array<string>> {
-  const entries = await readStatus(exec);
+export async function unstagedFiles(cwd: string): Promise<Array<string>> {
+  const entries = await readStatus(cwd);
   return [...new Set(entries.filter(({ y }) => y !== " " && y !== "D").map(({ path }) => path))];
 }
 
 /** Files that `git diff <refs>` reports as added, copied, modified or renamed. */
-async function readDiffFiles(exec: Exec, refs: Array<string>): Promise<Array<string>> {
-  const out = await exec([
+export async function diffFiles(cwd: string, refs: Array<string>): Promise<Array<string>> {
+  const out = await git(cwd, [
     "diff",
     "--name-only",
     "--no-ext-diff",
@@ -137,9 +121,10 @@ async function readDiffFiles(exec: Exec, refs: Array<string>): Promise<Array<str
   return out.split("\0").filter(Boolean);
 }
 
-async function readHooksInfo(cwd: string, exec: Exec) {
+/** The hooks directory, and whether `core.hooksPath` puts it outside the git directory. */
+export async function hooksInfo(cwd: string): Promise<{ dir: string; external: boolean }> {
   try {
-    const out = await exec(["rev-parse", "--git-path", "hooks", "--git-common-dir"]);
+    const out = await git(cwd, ["rev-parse", "--git-path", "hooks", "--git-common-dir"]);
     const [hooks = "", common = ""] = out.split(/\r?\n/u);
     const dir = resolve(cwd, hooks);
     return { dir, external: !isInside(realPath(resolve(cwd, common)), realPath(dir)) };
@@ -151,12 +136,14 @@ async function readHooksInfo(cwd: string, exec: Exec) {
   }
 }
 
-async function readGitPaths(exec: Exec) {
+export async function repoPaths(
+  cwd: string,
+): Promise<{ gitDir: string; root: string } | undefined> {
   delete process.env.GIT_DIR;
   delete process.env.GIT_WORK_TREE;
 
   try {
-    const out = await exec(["rev-parse", "--show-toplevel", "--absolute-git-dir"]);
+    const out = await git(cwd, ["rev-parse", "--show-toplevel", "--absolute-git-dir"]);
     const [root, gitDir] = out.split(/\r?\n/u);
     return root && gitDir ? { gitDir: normalize(gitDir), root: normalize(root) } : undefined;
   } catch {
@@ -164,8 +151,13 @@ async function readGitPaths(exec: Exec) {
   }
 }
 
-async function readIndexPath(cwd: string, exec: Exec): Promise<string> {
-  const path = await exec(["rev-parse", "--git-path", "index"]);
+export async function toplevel(cwd: string): Promise<string> {
+  const out = await git(cwd, ["rev-parse", "--show-toplevel"]);
+  return out.trim();
+}
+
+async function indexPath(cwd: string): Promise<string> {
+  const path = await git(cwd, ["rev-parse", "--git-path", "index"]);
   return realPath(resolve(cwd, path.replace(/\r?\n$/u, "")));
 }
 
@@ -186,14 +178,14 @@ function restoreIndex(snapshot: string, index: string): void {
  * index file that Git may expire. A failure leaves no file at `path` that this call made.
  * The result puts the copy back over the index it came from.
  */
-async function snapshotIndex(cwd: string, exec: Exec, path: string): Promise<IndexSnapshot> {
-  const index = await readIndexPath(cwd, exec);
+export async function snapshotIndex(cwd: string, path: string): Promise<IndexSnapshot> {
+  const index = await indexPath(cwd);
   copyFileSync(index, path, constants.COPYFILE_EXCL);
   try {
     const env = { GIT_INDEX_FILE: path };
-    const shared = await exec(["rev-parse", "--shared-index-path"], { env });
+    const shared = await git(cwd, ["rev-parse", "--shared-index-path"], env);
     if (shared.trim()) {
-      await exec(["update-index", "--no-split-index"], { env });
+      await git(cwd, ["update-index", "--no-split-index"], env);
     }
   } catch (error) {
     rmSync(path, { force: true });
@@ -202,7 +194,15 @@ async function snapshotIndex(cwd: string, exec: Exec, path: string): Promise<Ind
   return { restore: () => restoreIndex(path, index) };
 }
 
-async function checkWouldChange(index: string, exec: Exec, paths: Array<string>): Promise<boolean> {
+export async function stage(cwd: string, paths: Array<string>): Promise<void> {
+  if (paths.length > 0) {
+    await git(cwd, ["add", "-A", "--", ...paths]);
+  }
+}
+
+/** Whether staging `paths` leaves anything to commit. The real index stays as it is. */
+export async function wouldChange(cwd: string, paths: Array<string>): Promise<boolean> {
+  const index = await indexPath(cwd);
   const copy = `${index}.tinyhooks-check`;
   const env = { GIT_INDEX_FILE: copy };
   try {
@@ -210,64 +210,45 @@ async function checkWouldChange(index: string, exec: Exec, paths: Array<string>)
       copyFileSync(index, copy);
     }
     if (paths.length > 0) {
-      await exec(["add", "-A", "--", ...paths], { env });
+      await git(cwd, ["add", "-A", "--", ...paths], env);
     }
-    const changed = await exec(["diff", "--cached", "--name-only"], { env });
+    const changed = await git(cwd, ["diff", "--cached", "--name-only"], env);
     return changed.trim() !== "";
   } finally {
     rmSync(copy, { force: true });
   }
 }
 
-/** Bind the git helpers to a directory. */
-export function createGit(cwd: string = process.cwd()): Git {
-  const exec: Exec = (args, options = {}) => run("git", args, { cwd, ...options });
-  const checkout = async (paths: Array<string>) => {
-    if (paths.length > 0) {
-      await exec(["checkout", "-q", "--force", "--", ...paths]);
-    }
-  };
+export async function writePatch(
+  cwd: string,
+  output: string,
+  files: Array<string> = [],
+): Promise<void> {
+  const paths = files.length > 0 ? ["--", ...files] : [];
+  await git(cwd, ["diff", ...DIFF_ARGS, "--output", output, ...paths]);
+}
 
-  return {
-    async add(paths) {
-      if (paths.length > 0) {
-        await exec(["add", "-A", "--", ...paths]);
-      }
-    },
-    async apply(patch, { threeWay = false } = {}) {
-      await exec(["apply", ...APPLY_ARGS, ...(threeWay ? ["-3"] : []), patch]);
-    },
-    checkout,
-    async checkoutTracked() {
-      // `git checkout -- .` fails when the index holds no file at all.
-      const tracked = await exec(["ls-files", "-z", "--", "."]);
-      if (tracked) {
-        await checkout(["."]);
-      }
-    },
-    async diff(output, files = []) {
-      const paths = files.length > 0 ? ["--", ...files] : [];
-      await exec(["diff", ...DIFF_ARGS, "--output", output, ...paths]);
-    },
-    diffFiles: (refs) => readDiffFiles(exec, refs),
-    getGitPaths: () => readGitPaths(exec),
-    hooksInfo: () => readHooksInfo(cwd, exec),
-    async removeIntentToAdd() {
-      // `git diff` against the index lists nothing as added except `git add -N` files.
-      const out = await exec(["diff", "--name-only", "--no-relative", "--diff-filter=A", "-z"]);
-      for (const path of out.split("\0").filter(Boolean)) {
-        rmSync(resolve(cwd, path), { force: true });
-      }
-    },
-    snapshotIndex: (path) => snapshotIndex(cwd, exec, path),
-    stagedFiles: () => readStagedFiles(exec),
-    async toplevel() {
-      const out = await exec(["rev-parse", "--show-toplevel"]);
-      return out.trim();
-    },
-    unstagedFiles: () => readUnstagedFiles(exec),
-    async wouldChange(paths) {
-      return checkWouldChange(await readIndexPath(cwd, exec), exec, paths);
-    },
-  };
+export async function applyPatch(cwd: string, patch: string, threeWay = false): Promise<void> {
+  await git(cwd, ["apply", ...APPLY_ARGS, ...(threeWay ? ["-3"] : []), patch]);
+}
+
+export async function checkout(cwd: string, paths: Array<string>): Promise<void> {
+  if (paths.length > 0) {
+    await git(cwd, ["checkout", "-q", "--force", "--", ...paths]);
+  }
+}
+
+export async function checkoutTracked(cwd: string): Promise<void> {
+  // `git checkout -- .` fails when the index holds no file at all.
+  if (await git(cwd, ["ls-files", "-z", "--", "."])) {
+    await checkout(cwd, ["."]);
+  }
+}
+
+export async function removeIntentToAdd(cwd: string): Promise<void> {
+  // `git diff` against the index lists nothing as added except `git add -N` files.
+  const out = await git(cwd, ["diff", "--name-only", "--no-relative", "--diff-filter=A", "-z"]);
+  for (const path of out.split("\0").filter(Boolean)) {
+    rmSync(resolve(cwd, path), { force: true });
+  }
 }

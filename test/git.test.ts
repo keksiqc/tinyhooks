@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { createGit } from "../src/git.ts";
+import { snapshotIndex } from "../src/git.ts";
 import { testRepo } from "./helpers.ts";
 
 describe("snapshotIndex", () => {
@@ -12,7 +12,7 @@ describe("snapshotIndex", () => {
     const path = join(r.dir, ".git", "snapshot");
     const staged = r.git("ls-files", "--stage");
 
-    const snapshot = await createGit(r.dir).snapshotIndex(path);
+    const snapshot = await snapshotIndex(r.dir, path);
     r.write("b.js", "two\n");
     r.git("add", "b.js");
     snapshot.restore();
@@ -25,7 +25,7 @@ describe("snapshotIndex", () => {
     const path = join(r.dir, ".git", "snapshot");
     writeFileSync(path, "another run");
 
-    await expect(createGit(r.dir).snapshotIndex(path)).rejects.toThrow("EEXIST");
+    await expect(snapshotIndex(r.dir, path)).rejects.toThrow("EEXIST");
 
     expect(readFileSync(path, "utf8")).toBe("another run");
   });
@@ -35,7 +35,7 @@ describe("snapshotIndex", () => {
     const path = join(r.dir, ".git", "snapshot");
     writeFileSync(join(r.dir, ".git", "index"), "not an index");
 
-    await expect(createGit(r.dir).snapshotIndex(path)).rejects.toThrow(/index/iu);
+    await expect(snapshotIndex(r.dir, path)).rejects.toThrow(/index/iu);
 
     expect(existsSync(path)).toBe(false);
   });
@@ -43,7 +43,7 @@ describe("snapshotIndex", () => {
   it("keeps the snapshot when the restore fails", async () => {
     const r = testRepo({ "a.js": "one\n" });
     const path = join(r.dir, ".git", "snapshot");
-    const snapshot = await createGit(r.dir).snapshotIndex(path);
+    const snapshot = await snapshotIndex(r.dir, path);
     writeFileSync(join(r.dir, ".git", "index.lock"), "other writer");
 
     expect(() => snapshot.restore()).toThrow("EEXIST");

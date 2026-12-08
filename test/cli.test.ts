@@ -108,6 +108,22 @@ describe("tinyhooks staged", () => {
     expect(r.git("show", ":a.js")).toBe("UNO\n");
   });
 
+  it("suggests --allow-empty for an emptied commit and says when nothing matches", () => {
+    const r = repo({
+      "a.js": "x\n",
+      ".tinyhooks.json": JSON.stringify({ staged: { "*.js": "node reset.js" } }),
+    });
+    expect(tiny(r, "staged").stderr).toBe("- No staged files found.\n");
+    stage(r, "a.txt", "y\n");
+    expect(tiny(r, "staged").stderr).toBe("- No files match any configured task.\n");
+    r.git("rm", "-q", "--cached", "a.txt");
+    stage(r, "a.js", "y\n");
+
+    expect(tiny(r, "staged").stderr).toContain(
+      "The commit would be empty. Use --allow-empty to allow it.",
+    );
+  });
+
   it("--allow-empty lets an emptied commit through", () => {
     const r = repo({
       "a.js": "x\n",
