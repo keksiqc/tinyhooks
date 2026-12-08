@@ -1,6 +1,6 @@
 {
   "name": "tinyhooks",
-  "version": "0.1.0",
+  "version": "0.9.0",
   "description": "A tiny, zero-dependency Git hooks manager with a staged-file runner",
   "keywords": [
     "git",
