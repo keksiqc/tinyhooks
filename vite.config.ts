@@ -29,5 +29,7 @@ export default defineConfig({
   },
   test: {
     include: ["test/**/*.test.ts"],
+    // The tests start many processes, which a busy Windows runner does slowly.
+    testTimeout: 30_000,
   },
 });
