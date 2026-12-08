@@ -31,33 +31,17 @@ export interface BackupOptions {
   repo: GitRepository;
 }
 
-interface Workflow extends Omit<BackupOptions, "onProgress"> {
-  /** Run something and collect its error. True when it passed. */
-  attempt: (run: () => Promise<void> | void) => Promise<boolean>;
-  errors: Array<unknown>;
-  original: string;
-  snapshot: string;
-  /** Like `attempt`, and report the step when it ends. */
-  step: (title: string, run: () => Promise<void> | void) => Promise<boolean>;
-  unstaged: string;
-}
-
-function createRunners(onProgress: BackupOptions["onProgress"], errors: Array<unknown>) {
-  const attempt: Workflow["attempt"] = async (run) => {
+function observeSteps(observer: ProgressObserver | undefined) {
+  return async <T>(title: string, run: () => T | Promise<T>): Promise<T> => {
     try {
-      await run();
-      return true;
+      const result = await run();
+      notifyProgress(observer, { state: "done", step: title });
+      return result;
     } catch (error) {
-      errors.push(error);
-      return false;
+      notifyProgress(observer, { state: "fail", step: title });
+      throw error;
     }
   };
-  const step: Workflow["step"] = async (title, run) => {
-    const ok = await attempt(run);
-    notifyProgress(onProgress, { state: ok ? "done" : "fail", step: title });
-    return ok;
-  };
-  return { attempt, step };
 }
 
 function assertNoLeftovers(backups: Array<string>) {
@@ -91,149 +75,118 @@ function removeBackups(backups: Array<string>) {
   }
 }
 
-async function prepareBackups(
-  { errors, original, repo, snapshot, step }: Workflow,
-  backups: Array<string>,
-): Promise<IndexSnapshot | undefined> {
-  let indexSnapshot: IndexSnapshot | undefined;
-  const prepared = await step("Preparing tinyhooks", async () => {
-    // The exclusive copy also prevents overlapping runs from writing the same patches.
-    indexSnapshot = await snapshotIndex(repo, snapshot);
-    await writePatch(repo, original);
-  });
-  if (prepared) {
-    return indexSnapshot;
+async function restoreHidden(repo: GitRepository, patch: string): Promise<void> {
+  if (!hasContent(patch)) {
+    return;
   }
-  if (indexSnapshot) {
+  try {
+    await applyPatch(repo, patch);
+  } catch (error) {
+    // A three-way apply can write the hidden edits into the real index.
+    throw codedError(
+      "EUNSTAGEDRESTORE",
+      "Task changes overlap with unstaged edits. tinyhooks cannot safely keep both.",
+      error,
+    );
+  }
+}
+
+async function rollback(
+  repo: GitRepository,
+  index: IndexSnapshot,
+  original: string,
+): Promise<void> {
+  index.restore();
+  await checkoutTracked(repo);
+  // The checkout empties `git add -N` files. The patch creates them again.
+  await removeIntentToAdd(repo);
+  if (hasContent(original)) {
+    await applyPatch(repo, original);
+  }
+}
+
+/** Run tasks with unstaged changes hidden and keep recovery files if rollback fails. */
+export async function runWithBackup({
+  repo,
+  hidePaths,
+  restagePaths,
+  allowEmpty,
+  execute,
+  onProgress,
+}: BackupOptions): Promise<void> {
+  const original = join(repo.gitDir, "tinyhooks.patch");
+  const hidden = join(repo.gitDir, "tinyhooks_partial.patch");
+  const indexPath = join(repo.gitDir, "tinyhooks.index");
+  const backups = [original, hidden, indexPath];
+
+  assertNoLeftovers(backups);
+  await assertCheckoutSafe(repo, hidePaths);
+
+  const step = observeSteps(onProgress);
+  const errors: Array<unknown> = [];
+  const clean = async (report: boolean) => {
     try {
-      removeBackups(backups);
+      if (report) {
+        await step("Cleaning up recovery files", () => removeBackups(backups));
+      } else {
+        removeBackups(backups);
+      }
     } catch (error) {
       errors.push(error);
     }
-  }
-  return;
-}
-
-/** Back up the unstaged changes, run the commands and stage their changes. True when all passed. */
-async function runAndStage({
-  allowEmpty,
-  attempt,
-  execute,
-  hidePaths,
-  restagePaths,
-  repo,
-  step,
-  unstaged,
-}: Workflow) {
-  let ok = true;
-  if (hidePaths.length > 0) {
-    ok = await step("Backing up unstaged changes for staged files", async () => {
-      await writePatch(repo, unstaged, hidePaths);
-      await checkout(repo, hidePaths);
-    });
-  }
-  // The commands report their own progress.
-  ok = ok && (await attempt(execute));
-  if (!ok || restagePaths === undefined) {
-    return ok;
-  }
-
-  return step("Applying modifications from tasks", async () => {
-    if (!allowEmpty && !(await wouldChange(repo, restagePaths))) {
-      throw codedError("EEMPTYCOMMIT", "The commit would be empty.");
-    }
-    await stage(repo, restagePaths);
-  });
-}
-
-/** Roll back after a failure, or restore the unstaged changes. True when that worked. */
-async function recover(
-  ok: boolean,
-  { hidePaths, original, repo, step, unstaged }: Workflow,
-  indexSnapshot: IndexSnapshot,
-) {
-  if (ok) {
-    if (hidePaths.length === 0) {
-      return true;
-    }
-    const restored = await step("Restoring unstaged changes for staged files", async () => {
-      if (hasContent(unstaged)) {
-        try {
-          await applyPatch(repo, unstaged);
-        } catch (error) {
-          // A three-way apply can write the hidden edits into the real index.
-          throw codedError(
-            "EUNSTAGEDRESTORE",
-            "Task changes overlap with unstaged edits. tinyhooks cannot safely keep both.",
-            error,
-          );
-        }
-      }
-    });
-    if (restored) {
-      return true;
-    }
-  }
-
-  return step("Restoring to original state because of errors", async () => {
-    indexSnapshot.restore();
-    await checkoutTracked(repo);
-    // The checkout empties `git add -N` files. The patch creates them again.
-    await removeIntentToAdd(repo);
-    if (hasContent(original)) {
-      await applyPatch(repo, original);
-    }
-  });
-}
-
-/**
- * Snapshot the index and the unstaged changes before running tasks. A failed task restores
- * the original index and tracked changes.
- *
- * The recovery files in `gitDir` stay, and the error lists them, when a rollback or a
- * restoration did not finish. A later run refuses to start while they exist.
- *
- * Hide unstaged changes to `hidePaths` while tasks run. If `restagePaths` is supplied, stage
- * those paths and check for an empty commit unless `allowEmpty` is true. Both lists are relative
- * to `root`. `onProgress` gets each step when it ends. Throws an `AggregateError` with one
- * error per failed step.
- */
-export async function runWithBackup({ onProgress, ...options }: BackupOptions): Promise<void> {
-  const original = join(options.repo.gitDir, "tinyhooks.patch");
-  const unstaged = join(options.repo.gitDir, "tinyhooks_partial.patch");
-  const snapshot = join(options.repo.gitDir, "tinyhooks.index");
-  const backups = [original, unstaged, snapshot];
-
-  assertNoLeftovers(backups);
-  await assertCheckoutSafe(options.repo, options.hidePaths);
-
-  const errors: Array<unknown> = [];
-  const workflow: Workflow = {
-    ...options,
-    ...createRunners(onProgress, errors),
-    errors,
-    original,
-    snapshot,
-    unstaged,
   };
 
-  const indexSnapshot = await prepareBackups(workflow, backups);
-  if (!indexSnapshot) {
+  let ownsBackups = false;
+  const index = await step("Preparing tinyhooks", async () => {
+    // The exclusive snapshot also prevents overlapping runs from writing the same patches.
+    const snapshot = await snapshotIndex(repo, indexPath);
+    ownsBackups = true;
+    await writePatch(repo, original);
+    return snapshot;
+  }).catch(async (error: unknown) => {
+    errors.push(error);
+    if (ownsBackups) {
+      await clean(false);
+    }
     throw new AggregateError(errors, "Staged tasks failed");
-  }
+  });
 
-  const ok = await runAndStage(workflow);
-  const recovered = await recover(ok, workflow, indexSnapshot);
-
-  if (recovered) {
-    await workflow.step("Cleaning up recovery files", () => removeBackups(backups));
-  } else {
-    const kept = backups.filter((file) => existsSync(file));
-    if (kept.length > 0) {
-      errors.push(keptBackupsError(kept));
+  try {
+    if (hidePaths.length > 0) {
+      await step("Backing up unstaged changes for staged files", async () => {
+        await writePatch(repo, hidden, hidePaths);
+        await checkout(repo, hidePaths);
+      });
+    }
+    await execute();
+    if (restagePaths !== undefined) {
+      await step("Applying modifications from tasks", async () => {
+        if (!allowEmpty && !(await wouldChange(repo, restagePaths))) {
+          throw codedError("EEMPTYCOMMIT", "The commit would be empty.");
+        }
+        await stage(repo, restagePaths);
+      });
+    }
+    if (hidePaths.length > 0) {
+      await step("Restoring unstaged changes for staged files", () => restoreHidden(repo, hidden));
+    }
+  } catch (error) {
+    errors.push(error);
+    try {
+      await step("Restoring to original state because of errors", () =>
+        rollback(repo, index, original),
+      );
+    } catch (rollbackError) {
+      errors.push(rollbackError);
+      const kept = backups.filter((file) => existsSync(file));
+      if (kept.length > 0) {
+        errors.push(keptBackupsError(kept));
+      }
+      throw new AggregateError(errors, "Staged tasks failed", { cause: rollbackError });
     }
   }
 
+  await clean(true);
   if (errors.length > 0) {
     throw new AggregateError(errors, "Staged tasks failed");
   }
