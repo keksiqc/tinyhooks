@@ -1,6 +1,6 @@
 // Which files the staged step takes, which commands get them, and running those.
 import { existsSync } from "node:fs";
-import { isAbsolute, normalize, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import { toCommandList } from "./config.ts";
 import type { Commands } from "./config.ts";
@@ -98,6 +98,21 @@ export interface Progress {
   step: string;
 }
 
+export type ProgressObserver =
+  | ((progress: Progress) => void)
+  | ((progress: Progress) => PromiseLike<void>);
+
+/** Progress is observational: neither throws nor rejected promises interrupt the run. */
+export function notifyProgress(observer: ProgressObserver | undefined, progress: Progress): void {
+  if (observer) {
+    try {
+      void Promise.resolve(observer(progress)).catch(() => {});
+    } catch {
+      // An observer may also throw before returning.
+    }
+  }
+}
+
 /** One failed command: the glob pattern, the command and its output. */
 export interface Failure {
   command: string;
@@ -127,18 +142,18 @@ export function createCommandGroups({
   files: Array<string>;
   rootPath: string;
 }): Array<CommandGroup> {
-  const relativeFiles = files.map((file) =>
-    toPosix(normalize(relative(cwd, resolve(rootPath, file)))),
-  );
+  const paths = files.map((file) => {
+    const absolute = resolve(rootPath, file);
+    const local = relative(cwd, absolute);
+    const outside = local === ".." || local.startsWith(`..${sep}`) || isAbsolute(local);
+    return { absolute, local: toPosix(local), outside };
+  });
 
   return Object.entries(config).flatMap(([pattern, commands]) => {
     const matches = createMatcher(pattern);
-    const matched = relativeFiles
-      .filter((file) => {
-        const outside = file === ".." || file.startsWith("../") || isAbsolute(file);
-        return (pattern.startsWith("../") || !outside) && matches(file);
-      })
-      .map((file) => resolve(cwd, file));
+    const matched = paths
+      .filter(({ local, outside }) => (pattern.startsWith("../") || !outside) && matches(local))
+      .map(({ absolute }) => absolute);
     return matched.length > 0
       ? [{ commands: toCommandList(commands), files: matched, pattern }]
       : [];
@@ -153,7 +168,7 @@ export interface RunGroupsOptions {
   env?: NodeJS.ProcessEnv;
   /** A command that exceeds it runs several times on parts of the files. */
   maxArgLength?: number;
-  onProgress?: (progress: Progress) => void;
+  onProgress?: ProgressObserver;
   /** Run the groups side by side. */
   parallel?: boolean;
   /** The step that the progress of each command names. */
@@ -182,11 +197,7 @@ async function runGroup(
         }
       }
     }
-    try {
-      onProgress?.({ command, files: files.length, pattern, state, step });
-    } catch {
-      // A progress observer must not interrupt commands or start rollback early.
-    }
+    notifyProgress(onProgress, { command, files: files.length, pattern, state, step });
   }
   return failure;
 }

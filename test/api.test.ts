@@ -226,6 +226,24 @@ fs.writeFileSync(file, content.replace("dos", "related"));
     expect(lstatSync(join(r.dir, "a.js")).isSymbolicLink()).toBe(true);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "passes literal POSIX backslashes to commands",
+    async () => {
+      const file = String.raw`..foo\bar.js`;
+      const sibling = "..foo/bar.js";
+      const r = repo({ [file]: "one\n", [sibling]: "untouched\n" });
+      r.write(file, "staged\n");
+      r.git("--literal-pathspecs", "add", "--", file);
+
+      await run(r, { config: FMT_JS });
+
+      expect(r.git("show", `:${file}`)).toBe("STAGED\n");
+      expect(r.read(file)).toBe("STAGED\n");
+      expect(r.read(sibling)).toBe("untouched\n");
+      expect(r.git("diff", "--name-only")).toBe("");
+    },
+  );
+
   it("passes filenames with spaces as single arguments", async () => {
     const r = repo({ "my file.js": "one\n" });
     r.write("my file.js", "uno\n");
@@ -278,6 +296,29 @@ setTimeout(() => writeFileSync("b.txt", "task change\\n"), 300);
 
     expect(r.git("show", ":b.txt")).toBe("task change\n");
     expect(r.git("diff", "--name-only")).toBe("");
+  });
+
+  it("contains rejected progress callbacks for both backup steps and commands", async () => {
+    const r = repo({ "a.js": "one\ntwo\nthree\n" });
+    r.write("a.js", "uno\ntwo\nthree\n");
+    r.git("add", "a.js");
+    r.write("a.js", "uno\ntwo\ntres\n");
+    const rejected: Array<string> = [];
+
+    await run(r, {
+      config: FMT_JS,
+      onProgress: ({ step, command }) =>
+        Promise.resolve().then(() => {
+          rejected.push(command ?? step);
+          throw new Error("observer failed");
+        }),
+    });
+
+    expect(rejected).toContain("Backing up unstaged changes for staged files");
+    expect(rejected).toContain("node fmt.js");
+    expect(r.git("show", ":a.js")).toBe("UNO\ntwo\nthree\n");
+    expect(r.read("a.js")).toBe("UNO\ntwo\ntres\n");
+    expect(existsSync(join(r.dir, ".git", "tinyhooks.patch"))).toBe(false);
   });
 
   it("prints nothing and passes each finished step and command to onProgress", async () => {

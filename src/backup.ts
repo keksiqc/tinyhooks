@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { codedError, errorCode } from "./exec.ts";
 import {
   applyPatch,
+  assertCheckoutSafe,
   checkout,
   checkoutTracked,
   removeIntentToAdd,
@@ -15,7 +16,8 @@ import {
   writePatch,
 } from "./git.ts";
 import type { IndexSnapshot } from "./git.ts";
-import type { Progress } from "./staged.ts";
+import { notifyProgress } from "./staged.ts";
+import type { ProgressObserver } from "./staged.ts";
 
 const hasContent = (path: string) => existsSync(path) && statSync(path).size > 0;
 const listPaths = (paths: Array<string>) => paths.map((path) => `  ${path}`).join("\n");
@@ -25,7 +27,7 @@ export interface BackupOptions {
   execute: () => Promise<void>;
   gitDir: string;
   hidePaths: Array<string>;
-  onProgress?: (progress: Progress) => void;
+  onProgress?: ProgressObserver;
   restagePaths?: Array<string>;
   /** The top of the working tree. */
   root: string;
@@ -54,11 +56,7 @@ function createRunners(onProgress: BackupOptions["onProgress"], errors: Array<un
   };
   const step: Workflow["step"] = async (title, run) => {
     const ok = await attempt(run);
-    try {
-      onProgress?.({ state: ok ? "done" : "fail", step: title });
-    } catch {
-      // Progress output must not stop the workflow.
-    }
+    notifyProgress(onProgress, { state: ok ? "done" : "fail", step: title });
     return ok;
   };
   return { attempt, step };
@@ -166,11 +164,10 @@ async function recover(
           await applyPatch(root, unstaged);
         } catch (error) {
           // A three-way apply can write the hidden edits into the real index.
-          throw new Error(
+          throw codedError(
+            "EUNSTAGEDRESTORE",
             "Task changes overlap with unstaged edits. tinyhooks cannot safely keep both.",
-            {
-              cause: error,
-            },
+            error,
           );
         }
       }
@@ -210,6 +207,7 @@ export async function runWithBackup({ onProgress, ...options }: BackupOptions): 
   const backups = [original, unstaged, snapshot];
 
   assertNoLeftovers(backups);
+  await assertCheckoutSafe(options.root, options.hidePaths);
 
   const errors: Array<unknown> = [];
   const workflow: Workflow = {

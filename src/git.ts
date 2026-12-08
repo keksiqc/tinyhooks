@@ -3,6 +3,7 @@ import {
   constants,
   copyFileSync,
   existsSync,
+  lstatSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -31,7 +32,7 @@ export const isInside = (parent: string, child: string): boolean => {
 };
 
 /** The path with forward slashes, as git and the glob matcher write it. */
-export const toPosix = (path: string): string => path.replaceAll("\\", "/");
+export const toPosix = (path: string): string => (sep === "\\" ? path.replaceAll(sep, "/") : path);
 
 const APPLY_ARGS = ["-v", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
 const DIFF_ARGS = [
@@ -269,17 +270,62 @@ export async function applyPatch(cwd: string, patch: string): Promise<void> {
   await git(cwd, ["apply", ...APPLY_ARGS, patch]);
 }
 
+/** List indexed paths that are files or symlinks, not submodule directories. */
+async function indexedFiles(cwd: string, paths: Array<string>): Promise<Array<string>> {
+  const out = await git(cwd, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", ...paths]);
+  return filesFromIndex(out);
+}
+
+function filesFromIndex(out: string): Array<string> {
+  return out
+    .split("\0")
+    .filter((entry) => entry && !entry.startsWith("160000 "))
+    .map((entry) => entry.slice(entry.indexOf("\t") + 1));
+}
+
+const isDirectory = (cwd: string, file: string): boolean =>
+  lstatSync(resolve(cwd, file), { throwIfNoEntry: false })?.isDirectory() ?? false;
+
+function refuseDirectory(path: string): never {
+  throw codedError(
+    "EDIRECTORYREPLACEMENT",
+    `Cannot check out ${JSON.stringify(path)}: an indexed file was replaced by a directory. Move the directory aside first.`,
+  );
+}
+
+/** A forced checkout could delete untracked files in a directory replacing an indexed file. */
+export async function assertCheckoutSafe(cwd: string, paths: Array<string>): Promise<void> {
+  const directories = paths.filter((path) => isDirectory(cwd, path));
+  if (directories.length === 0) {
+    return;
+  }
+  const files = new Set(await indexedFiles(cwd, directories));
+  for (const path of directories) {
+    if (files.has(path)) {
+      refuseDirectory(path);
+    }
+  }
+}
+
 export async function checkout(cwd: string, paths: Array<string>): Promise<void> {
   if (paths.length > 0) {
+    await assertCheckoutSafe(cwd, paths);
     await git(cwd, ["--literal-pathspecs", "checkout", "-q", "--force", "--", ...paths]);
   }
 }
 
 export async function checkoutTracked(cwd: string): Promise<void> {
+  const out = await git(cwd, ["ls-files", "--stage", "-z", "--", "."]);
   // `git checkout -- .` fails when the index holds no file at all.
-  if (await git(cwd, ["ls-files", "-z", "--", "."])) {
-    await checkout(cwd, ["."]);
+  if (!out) {
+    return;
   }
+  for (const path of filesFromIndex(out)) {
+    if (isDirectory(cwd, path)) {
+      refuseDirectory(path);
+    }
+  }
+  await git(cwd, ["checkout", "-q", "--force", "--", "."]);
 }
 
 export async function removeIntentToAdd(cwd: string): Promise<void> {

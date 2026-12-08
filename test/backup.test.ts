@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -163,6 +171,64 @@ process.exit(1);`,
     expect(r.read("a.js")).toBe("uno\ntwo\ntres\n");
   });
 
+  it("refuses a directory in place of a partially staged regular file before running tasks", async () => {
+    const r = repo({ "a.js": "one\n" });
+    r.write("a.js", "staged\n");
+    r.git("add", "a.js");
+    rmSync(join(r.dir, "a.js"));
+    r.write("a.js/keep.txt", "untracked work\n");
+    const before = r.git("status", "--porcelain");
+    const execute = () => r.write("marker", "ran\n");
+
+    const { promise } = await work(r, execute);
+    await expect(promise).rejects.toMatchObject({ code: "EDIRECTORYREPLACEMENT" });
+
+    expect(existsSync(join(r.dir, "marker"))).toBe(false);
+    expect(r.read("a.js/keep.txt")).toBe("untracked work\n");
+    expect(r.git("status", "--porcelain")).toBe(before);
+    expect(existsSync(patchPaths(r).index)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "refuses a directory replacing a staged symlink without losing its untracked contents",
+    async () => {
+      const r = repo({ "a.js": "one\n", "target.txt": "target\n" });
+      rmSync(join(r.dir, "a.js"));
+      symlinkSync("target.txt", join(r.dir, "a.js"));
+      r.git("add", "a.js");
+      rmSync(join(r.dir, "a.js"));
+      r.write("a.js/keep.txt", "untracked work\n");
+      expect(r.git("status", "--porcelain", "--", "a.js")).toContain("TD a.js");
+
+      const { promise } = await work(r, () => r.write("marker", "ran\n"));
+      await expect(promise).rejects.toMatchObject({ code: "EDIRECTORYREPLACEMENT" });
+
+      expect(existsSync(join(r.dir, "marker"))).toBe(false);
+      expect(r.read("a.js/keep.txt")).toBe("untracked work\n");
+      expect(r.git("show", ":a.js")).toBe("target.txt");
+    },
+  );
+
+  it("keeps recovery files when a directory would be overwritten during rollback", async () => {
+    const r = repo({ "a.js": "one\n", "b.js": "two\n" });
+    r.write("a.js", "staged\n");
+    r.git("add", "a.js");
+
+    const { promise } = await work(r, () => {
+      rmSync(join(r.dir, "b.js"));
+      r.write("b.js/keep.txt", "untracked work\n");
+      throw new Error("task failed");
+    });
+    const errors = await errorsOf(promise);
+
+    expect(errors[1]).toMatchObject({ code: "EDIRECTORYREPLACEMENT" });
+    expect(errors[2]?.message).toContain(patchPaths(r).index);
+    expect(r.read("b.js/keep.txt")).toBe("untracked work\n");
+    expect(r.git("show", ":a.js")).toBe("staged\n");
+    expect(existsSync(patchPaths(r).index)).toBe(true);
+    expect(existsSync(patchPaths(r).original)).toBe(true);
+  });
+
   it("keeps the patches and reports both errors when the rollback fails", async () => {
     const r = repo({ "a.js": "one\ntwo\nthree\n" });
     partiallyStage(r);
@@ -199,8 +265,10 @@ process.exit(1);`,
         }
       },
     });
-    const messages = (await errorsOf(promise)).map((error) => error.message);
+    const errors = await errorsOf(promise);
+    const messages = errors.map((error) => error.message);
 
+    expect(errors[0]).toMatchObject({ code: "EUNSTAGEDRESTORE", cause: expect.any(Error) });
     expect(messages[0]).toContain("overlap with unstaged edits");
     expect(messages[1]).toContain("EEXIST");
     expect(messages[2]).toContain(patchPaths(r).unstaged);
