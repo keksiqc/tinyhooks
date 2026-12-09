@@ -598,13 +598,14 @@ describe('tinyhooks usage', () => {
     const result = tiny(repo(), '--help');
 
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain('Usage:');
-    expect(result.stdout).toContain('(default)');
+    expect(result.stdout).toContain('Usage\n');
     for (const label of [
-      'install',
-      'uninstall',
-      'staged',
-      'run <hook>',
+      'tinyhooks [install]',
+      'tinyhooks init',
+      'tinyhooks staged',
+      'tinyhooks run <hook>',
+      'tinyhooks uninstall',
+      'tinyhooks staged --help',
       '--config',
       '--help',
       '--version',
@@ -619,7 +620,7 @@ describe('tinyhooks usage', () => {
     expect(result.status).toBe(0);
     for (const flag of [
       '-u, --unstaged',
-      '--diff',
+      '--diff [ref] [ref]',
       '--quiet',
       '--allow-empty',
       '--bail',

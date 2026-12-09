@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // The command line: arguments in, one function of `api.ts` run, the result printed and an
 // exit code out.
-import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import pkg from '../package.json' with { type: 'json' };
 import { init, install, runHook, runStaged, uninstall } from './api.ts';
 import type { InstallResult } from './api.ts';
 import { loadConfig } from './config.ts';
@@ -29,47 +29,47 @@ const STAGED_OPTIONS = {
   unstaged: { short: 'u', type: 'boolean' },
 } as const;
 
-const CONFIG_HELP = '  -c, --config <path>  Path to a configuration file\n';
-const help = (
-  usage: string,
-  summary: string,
-  options = CONFIG_HELP,
-) => `Usage: tinyhooks ${usage} [options]
+const COMMON_HELP = `  -c, --config <path>    Use specified config file
+  -h, --help             Show help
+  -v, --version          Show version`;
+const help = (usage: string, summary: string, options = COMMON_HELP) => `${summary}
 
-${summary}
+Usage
+  tinyhooks ${usage} [options]
 
-Options:
-${options}  -h, --help           Print the help
-  -v, --version        Print the version`;
+Options
+${options}`;
 
 const HELP = {
-  init: help('init', 'Create a starter configuration and set up the prepare script', ''),
-  install: help('install', 'Write the configured git hooks'),
-  main: `${help(
-    '[command]',
-    `Commands:
-  install             Write the configured git hooks (default)
-  init                Create a starter configuration and set up the prepare script
-  uninstall           Remove the hooks tinyhooks manages
-  staged [ref] [ref]  Run the commands of the "staged" key
-  run <hook>          Run one configured git hook now`,
-  )}
+  init: help('init', 'Create a starter config and set up prepare'),
+  install: help('install', 'Install configured Git hooks'),
+  main: `tinyhooks ${pkg.version}
 
-Run \`tinyhooks <command> --help\` for the options of a command.`,
-  run: help('run <hook>', 'Run one configured git hook now'),
+Usage
+  tinyhooks [install]    Install configured Git hooks
+  tinyhooks init         Create a starter config and set up prepare
+  tinyhooks staged       Run tasks on staged files
+  tinyhooks run <hook>   Run a configured hook
+  tinyhooks uninstall    Remove managed hooks
+
+Options
+${COMMON_HELP}
+
+Run tinyhooks staged --help for file selection and task options.`,
+  run: help('run <hook>', 'Run a configured hook'),
   staged: help(
-    'staged [ref] [ref]',
-    'Run the commands of the "staged" key',
-    `  -u, --unstaged       Run on the files with unstaged changes
-  --diff               Run on the files of \`git diff [ref] [ref]\`
-  --allow-empty        Allow empty commits
-  --bail               Stop after the first failing command
-  --no-parallel        Run the patterns one after the other
-  --no-restage         Leave the changes of the commands out of the commit
-  --quiet              Hide the progress
-${CONFIG_HELP}`,
+    'staged',
+    'Run tasks on staged files',
+    `  -u, --unstaged         Run on files with unstaged changes
+  --diff [ref] [ref]     Run on files from git diff
+  --allow-empty          Allow an empty commit
+  --bail                 Stop after the first failing command
+  --no-parallel          Run tasks one pattern at a time
+  --no-restage           Leave task changes unstaged
+  --quiet                Hide progress
+${COMMON_HELP}`,
   ),
-  uninstall: help('uninstall', 'Remove the hooks tinyhooks manages'),
+  uninstall: help('uninstall', 'Remove managed hooks'),
 };
 
 type Command = Exclude<keyof typeof HELP, 'main'>;
@@ -231,16 +231,6 @@ async function stagedCommand({ args, config, flags }: ReturnType<typeof parse>) 
   return 0;
 }
 
-function readVersion(): string {
-  // The same relative path works for `src/cli.ts` and for the built `dist/cli.mjs`.
-  const manifest: unknown = JSON.parse(
-    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
-  );
-  return typeof manifest === 'object' && manifest !== null && 'version' in manifest
-    ? String(manifest.version)
-    : 'unknown';
-}
-
 async function main(argv: Array<string>): Promise<number> {
   const parsed = parse(argv);
   const { args, command = 'install', config, flags } = parsed;
@@ -249,7 +239,7 @@ async function main(argv: Array<string>): Promise<number> {
     return 0;
   }
   if (flags.version) {
-    log.print(readVersion());
+    log.print(pkg.version);
     return 0;
   }
   switch (command) {
