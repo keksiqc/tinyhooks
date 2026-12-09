@@ -1,9 +1,10 @@
-import cloudflare from "@cloudflare/oxlint-config/vite-plus";
-import { defineConfig } from "vite-plus";
+import cloudflare from '@cloudflare/oxlint-config/vite-plus';
+import { defineConfig } from 'vite-plus';
 
 export default defineConfig({
   fmt: {
-    ignorePatterns: ["pnpm-lock.yaml"],
+    ignorePatterns: ['pnpm-lock.yaml'],
+    singleQuote: true,
     sortImports: true,
     sortPackageJson: true,
   },
@@ -15,20 +16,20 @@ export default defineConfig({
     overrides: [
       {
         // The benchmarks report to the terminal.
-        files: ["bench/**"],
-        rules: { "no-console": "off" },
+        files: ['bench/**'],
+        rules: { 'no-console': 'off' },
       },
     ],
   },
   pack: {
     dts: true,
-    entry: ["src/index.ts", "src/cli.ts"],
+    entry: ['src/index.ts', 'src/cli.ts'],
     minify: true,
-    platform: "node",
-    target: "node22",
+    platform: 'node',
+    target: 'node22',
   },
   test: {
-    include: ["test/**/*.test.ts"],
+    include: ['test/**/*.test.ts'],
     // The tests start many processes, which a busy Windows runner does slowly.
     testTimeout: 30_000,
   },
