@@ -44,6 +44,61 @@ const secondPatternRuns = (...args: Array<string>) => {
   return existsSync(join(r.dir, 'marker'));
 };
 
+describe('tinyhooks init', () => {
+  it('adds a starter config and prepare script to package.json', () => {
+    const r = repo({ 'package.json': '{"name":"example"}\n' });
+
+    const result = tiny(r, 'init');
+
+    expect(result.status, result.stderr).toBe(0);
+    const manifest: unknown = JSON.parse(r.read('package.json'));
+    expect(manifest).toEqual({
+      name: 'example',
+      scripts: { prepare: 'tinyhooks' },
+      tinyhooks: { hooks: {} },
+    });
+    expect(tiny(r, 'install').status).toBe(0);
+  });
+
+  it('keeps a standalone config and chains an existing prepare script once', () => {
+    const config = hooks({ 'pre-commit': 'echo existing' });
+    const r = repo({
+      '.tinyhooks.json': config,
+      'package.json': '{"scripts":{"prepare":"npm run build","build":"tsc"}}\n',
+    });
+
+    expect(tiny(r, 'init').status).toBe(0);
+    const initialized = r.read('package.json');
+    expect(initialized).toContain('"prepare": "tinyhooks && npm run build"');
+    expect(initialized).toContain('"build": "tsc"');
+    expect(initialized).not.toContain('"tinyhooks":');
+    expect(r.read('.tinyhooks.json')).toBe(config);
+
+    expect(tiny(r, 'init').status).toBe(0);
+    expect(r.read('package.json')).toBe(initialized);
+  });
+
+  it('keeps an existing package config and prepare invocation', () => {
+    const manifest =
+      '{"scripts":{"prepare":"npm run build && tinyhooks install"},"tinyhooks":{}}\n';
+    const r = repo({ 'package.json': manifest });
+
+    expect(tiny(r, 'init').status).toBe(0);
+    expect(r.read('package.json')).toBe(manifest);
+  });
+
+  it('reports an invalid prepare entry without rewriting the manifest', () => {
+    const manifest = '{"scripts":{"prepare":[]}}\n';
+    const r = repo({ 'package.json': manifest });
+
+    const result = tiny(r, 'init');
+
+    expect(result.status).toBe(1);
+    expect(result.stderr, result.stdout).toContain('scripts.prepare must be a string');
+    expect(r.read('package.json')).toBe(manifest);
+  });
+});
+
 describe('tinyhooks staged', () => {
   it('formats staged files and exits 0', () => {
     const r = repo({ 'a.js': 'one\n', '.tinyhooks.json': stagedConfig });

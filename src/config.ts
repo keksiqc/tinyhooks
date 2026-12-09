@@ -1,6 +1,6 @@
 // The configuration: where it is, what it may hold, and the settings it gives.
-import { access, readFile } from 'node:fs/promises';
-import { basename, extname, join, resolve } from 'node:path';
+import { access, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 
 import { errorCode, errorMessage } from './exec.ts';
 import { globToRegex } from './glob.ts';
@@ -233,8 +233,8 @@ function parseConfig({ displayName, raw }: Source): Config {
 // `JSON.parse` returns nothing but JSON values.
 const isJsonValue = (value: unknown): value is Json => value !== undefined;
 
-async function readJson(path: string): Promise<Json> {
-  const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
+function parseJson(contents: string): Json {
+  const parsed: unknown = JSON.parse(contents);
   return isJsonValue(parsed) ? parsed : null;
 }
 
@@ -248,7 +248,7 @@ async function readConfigFile(
   try {
     // Check unsupported paths for existence without reading them.
     if (isJson) {
-      raw = await readJson(absolutePath);
+      raw = parseJson(await readFile(absolutePath, 'utf8'));
     } else {
       await access(absolutePath);
     }
@@ -301,6 +301,56 @@ async function findConfig(cwd: string): Promise<Source | undefined> {
     );
   }
   return found[0];
+}
+
+async function writeManifest(path: string, manifest: JsonObject, original: string) {
+  const indent = /^([ \t]+)"/mu.exec(original)?.[1] ?? '  ';
+  const newline = original.includes('\r\n') ? '\r\n' : '\n';
+  const contents = `${JSON.stringify(manifest, null, indent).replaceAll('\n', newline)}${newline}`;
+  const { mode } = await stat(path);
+  const temporaryDir = await mkdtemp(join(dirname(path), '.tinyhooks-'));
+  try {
+    const temporaryPath = join(temporaryDir, PACKAGE_FILE);
+    await writeFile(temporaryPath, contents, { mode });
+    await rename(temporaryPath, path);
+  } finally {
+    await rm(temporaryDir, { force: true, recursive: true });
+  }
+}
+
+/** Add a starter config and the prepare command to an existing project's package.json. */
+export async function initializeConfig(
+  cwd = process.cwd(),
+): Promise<{ configCreated: boolean; prepareUpdated: boolean }> {
+  const path = await realpath(resolve(cwd, PACKAGE_FILE));
+  const original = await readFile(path, 'utf8');
+  const manifest = parseJson(original);
+  if (!isObject(manifest)) {
+    throw new Error(`${PACKAGE_FILE} must contain an object.`);
+  }
+  const scripts = manifest.scripts === undefined ? {} : manifest.scripts;
+  if (!isObject(scripts)) {
+    throw new Error(`${PACKAGE_FILE} scripts must be an object.`);
+  }
+  if (scripts.prepare !== undefined && typeof scripts.prepare !== 'string') {
+    throw new Error(`${PACKAGE_FILE} scripts.prepare must be a string.`);
+  }
+
+  const configCreated = (await findConfig(cwd)) === undefined;
+  const prepare = scripts.prepare?.trim() ?? '';
+  const prepareUpdated =
+    !/^tinyhooks(?:\s+install)?(?:\s*&&|$)|&&\s*tinyhooks(?:\s+install)?$/u.test(prepare);
+  if (configCreated) {
+    manifest[CONFIG_NAME] = { hooks: {} } satisfies RawConfig;
+  }
+  if (prepareUpdated) {
+    scripts.prepare = prepare ? `tinyhooks && ${scripts.prepare}` : 'tinyhooks';
+    manifest.scripts = scripts;
+  }
+  if (configCreated || prepareUpdated) {
+    await writeManifest(path, manifest, original);
+  }
+  return { configCreated, prepareUpdated };
 }
 
 /**

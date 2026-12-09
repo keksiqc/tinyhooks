@@ -22,7 +22,9 @@ tinyhooks requires Node 22, 24 or 26 and later.
    pnpm add -D tinyhooks
    ```
 
-2. Add a `prepare` script and a `tinyhooks` key to `package.json`:
+2. Run `pnpm exec tinyhooks init`. It adds `tinyhooks` to `scripts.prepare` and creates a `tinyhooks` key with an empty `hooks` object if the project has no configuration.
+
+3. Add the hooks and tasks you want to run. Here is an example `package.json` configuration.
 
    ```json
    {
@@ -40,7 +42,7 @@ tinyhooks requires Node 22, 24 or 26 and later.
    }
    ```
 
-3. Run `pnpm install`. The `prepare` script writes the hooks to your repository.
+4. Run `pnpm exec tinyhooks install` to write the hooks. The `prepare` script writes them on subsequent installs.
 
 ## Move from simple-git-hooks and nano-staged
 
@@ -133,27 +135,30 @@ In a hook, every command runs in a `sh` shell, gets the hook arguments as `$1`, 
 
 ## CLI
 
-| Command                            | Description                                      |
-| ---------------------------------- | ------------------------------------------------ |
-| `tinyhooks` or `tinyhooks install` | Write the configured hooks.                      |
-| `tinyhooks uninstall`              | Remove the hooks that tinyhooks manages.         |
-| `tinyhooks staged`                 | Run the commands of the `staged` key.            |
-| `tinyhooks run <hook>`             | Run one configured hook now, with all its steps. |
+| Command                            | Description                                          |
+| ---------------------------------- | ---------------------------------------------------- |
+| `tinyhooks` or `tinyhooks install` | Write the configured hooks.                          |
+| `tinyhooks init`                   | Create a starter configuration and set up `prepare`. |
+| `tinyhooks uninstall`              | Remove the hooks that tinyhooks manages.             |
+| `tinyhooks staged`                 | Run the commands of the `staged` key.                |
+| `tinyhooks run <hook>`             | Run one configured hook now, with all its steps.     |
 
-| Option                | Applies to    | Description                                                    |
-| --------------------- | ------------- | -------------------------------------------------------------- |
-| `-c, --config <path>` | Every command | Use this JSON configuration file instead of searching for one. |
-| `-v, --version`       | Every command | Print the version and exit.                                    |
-| `-h, --help`          | Every command | Print the help and exit.                                       |
-| `-u, --unstaged`      | `staged`      | Run on the files with unstaged changes.                        |
-| `--diff [ref] [ref]`  | `staged`      | Run on the files of `git diff [ref] [ref]`.                    |
-| `--allow-empty`       | `staged`      | Allow a commit that is empty after the commands ran.           |
-| `--bail`              | `staged`      | Stop after the first command that fails.                       |
-| `--no-parallel`       | `staged`      | Run the patterns one after the other.                          |
-| `--no-restage`        | `staged`      | Leave the changes of the commands out of the commit.           |
-| `--quiet`             | `staged`      | Hide the progress.                                             |
+| Option                | Applies to                 | Description                                                    |
+| --------------------- | -------------------------- | -------------------------------------------------------------- |
+| `-c, --config <path>` | `install`, `run`, `staged` | Use this JSON configuration file instead of searching for one. |
+| `-v, --version`       | Every command              | Print the version and exit.                                    |
+| `-h, --help`          | Every command              | Print the help and exit.                                       |
+| `-u, --unstaged`      | `staged`                   | Run on the files with unstaged changes.                        |
+| `--diff [ref] [ref]`  | `staged`                   | Run on the files of `git diff [ref] [ref]`.                    |
+| `--allow-empty`       | `staged`                   | Allow a commit that is empty after the commands ran.           |
+| `--bail`              | `staged`                   | Stop after the first command that fails.                       |
+| `--no-parallel`       | `staged`                   | Run the patterns one after the other.                          |
+| `--no-restage`        | `staged`                   | Leave the changes of the commands out of the commit.           |
+| `--quiet`             | `staged`                   | Hide the progress.                                             |
 
 The `--config` option accepts a `.json` file or a `package.json` file. For a `package.json` file, tinyhooks reads the `tinyhooks` key. tinyhooks resolves a relative path from the directory where you run the command. A file with another extension, such as `.js`, is an error.
+
+The `init` command edits the `package.json` in the current directory. If `prepare` already has a command, it runs after `tinyhooks`. Repeated runs reuse the existing configuration and `prepare` entry.
 
 The `uninstall` command does not read the configuration. It accepts `--config` but ignores it.
 

@@ -5,18 +5,19 @@ import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { install, runHook, runStaged, uninstall } from './api.ts';
+import { init, install, runHook, runStaged, uninstall } from './api.ts';
 import type { InstallResult } from './api.ts';
 import { loadConfig } from './config.ts';
 import { errorCode, errorMessage } from './exec.ts';
 import { log } from './output.ts';
 import { isCommandError } from './staged.ts';
 
-const GLOBAL_OPTIONS = {
-  config: { short: 'c', type: 'string' },
+const COMMON_OPTIONS = {
   help: { short: 'h', type: 'boolean' },
   version: { short: 'v', type: 'boolean' },
 } as const;
+
+const GLOBAL_OPTIONS = { ...COMMON_OPTIONS, config: { short: 'c', type: 'string' } } as const;
 
 const STAGED_OPTIONS = {
   'allow-empty': { type: 'boolean' },
@@ -28,21 +29,27 @@ const STAGED_OPTIONS = {
   unstaged: { short: 'u', type: 'boolean' },
 } as const;
 
-const help = (usage: string, summary: string, options = '') => `Usage: tinyhooks ${usage} [options]
+const CONFIG_HELP = '  -c, --config <path>  Path to a configuration file\n';
+const help = (
+  usage: string,
+  summary: string,
+  options = CONFIG_HELP,
+) => `Usage: tinyhooks ${usage} [options]
 
 ${summary}
 
 Options:
-${options}  -c, --config <path>  Path to a configuration file
-  -h, --help           Print the help
+${options}  -h, --help           Print the help
   -v, --version        Print the version`;
 
 const HELP = {
+  init: help('init', 'Create a starter configuration and set up the prepare script', ''),
   install: help('install', 'Write the configured git hooks'),
   main: `${help(
     '[command]',
     `Commands:
   install             Write the configured git hooks (default)
+  init                Create a starter configuration and set up the prepare script
   uninstall           Remove the hooks tinyhooks manages
   staged [ref] [ref]  Run the commands of the "staged" key
   run <hook>          Run one configured git hook now`,
@@ -60,7 +67,7 @@ Run \`tinyhooks <command> --help\` for the options of a command.`,
   --no-parallel        Run the patterns one after the other
   --no-restage         Leave the changes of the commands out of the commit
   --quiet              Hide the progress
-`,
+${CONFIG_HELP}`,
   ),
   uninstall: help('uninstall', 'Remove the hooks tinyhooks manages'),
 };
@@ -82,15 +89,35 @@ function parse(args: Array<string>) {
     throw new Error(`Unknown command \`${name}\``);
   }
   const options = name === 'staged' ? { ...GLOBAL_OPTIONS, ...STAGED_OPTIONS } : GLOBAL_OPTIONS;
-  const { positionals, values } = parseArgs({ allowPositionals: true, args, options });
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
+    args,
+    options: name === 'init' ? COMMON_OPTIONS : options,
+  });
   const flags: Flags = values;
-  return { args: positionals.slice(1), command: name, flags, values };
+  const config =
+    'config' in values && typeof values.config === 'string' ? values.config : undefined;
+  return { args: positionals.slice(1), command: name, config, flags };
 }
 
 function rejectExtra(args: Array<string>) {
   if (args.length > 0) {
     throw new Error(`Unused args: \`${args.join(' ')}\``);
   }
+}
+
+async function initCommand() {
+  const { configCreated, prepareUpdated } = await init();
+  if (configCreated) {
+    log.success('Added a tinyhooks configuration to package.json.');
+  }
+  if (prepareUpdated) {
+    log.success('Added tinyhooks to scripts.prepare in package.json.');
+  }
+  if (!configCreated && !prepareUpdated) {
+    log.info('tinyhooks is already initialized.');
+  }
+  return 0;
 }
 
 function reportInstall({
@@ -174,10 +201,10 @@ function reportFailure(error: unknown) {
   }
 }
 
-async function stagedCommand({ args, flags, values }: ReturnType<typeof parse>) {
+async function stagedCommand({ args, config, flags }: ReturnType<typeof parse>) {
   const diff = flags.diff ? args : undefined;
   rejectExtra(diff ? args.slice(2) : args);
-  const { options, staged } = await loadConfig(process.cwd(), { file: values.config });
+  const { options, staged } = await loadConfig(process.cwd(), { file: config });
   const settings = {
     allowEmpty: flags['allow-empty'] ?? options.allowEmpty,
     bail: flags.bail ?? options.bail,
@@ -216,17 +243,20 @@ function readVersion(): string {
 
 async function main(argv: Array<string>): Promise<number> {
   const parsed = parse(argv);
-  const { args, command = 'install', values } = parsed;
-  if (values.help) {
+  const { args, command = 'install', config, flags } = parsed;
+  if (flags.help) {
     log.print(HELP[parsed.command ?? 'main']);
     return 0;
   }
-  if (values.version) {
+  if (flags.version) {
     log.print(readVersion());
     return 0;
   }
-  const config = typeof values.config === 'string' ? values.config : undefined;
   switch (command) {
+    case 'init': {
+      rejectExtra(args);
+      return initCommand();
+    }
     case 'run': {
       return runCommand(args, config);
     }

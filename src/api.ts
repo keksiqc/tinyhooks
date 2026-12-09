@@ -12,6 +12,8 @@ import { commandScript, installManagedHooks, removeManagedHooks } from './hooks.
 import { createCommandGroups, runCommandGroups, selectFiles, selectionMode } from './staged.ts';
 import type { FileSelection, ProgressObserver } from './staged.ts';
 
+export { initializeConfig as init } from './config.ts';
+
 export interface InstallResult {
   external: boolean;
   foreignHooksDir: boolean;
