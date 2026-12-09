@@ -58,12 +58,27 @@ export interface StagedFiles {
   working: Array<string>;
 }
 
-/** Run git in `cwd` and give its output. */
-const git = (cwd: string, args: Array<string>, env?: NodeJS.ProcessEnv): Promise<string> =>
-  run("git", args, { cwd, env });
+export interface GitRepository {
+  env: NodeJS.ProcessEnv;
+  gitDir: string;
+  indexPath: string;
+  root: string;
+}
 
-async function readStatus(cwd: string) {
-  const raw = await git(cwd, ["status", "-z", "-u"], { GIT_OPTIONAL_LOCKS: "0" });
+/** Keep diagnostics out of Git's machine-readable stdout. */
+const git = (cwd: string, args: Array<string>, env = process.env): Promise<string> =>
+  run("git", args, { cwd, env: { ...env, LC_ALL: "C" }, stdoutOnly: true });
+
+const gitIn = (
+  repo: GitRepository,
+  args: Array<string>,
+  overrides?: NodeJS.ProcessEnv,
+): Promise<string> => git(repo.root, args, { ...repo.env, ...overrides });
+
+async function readStatus(repo: GitRepository) {
+  const raw = await gitIn(repo, ["status", "--porcelain=v1", "-z", "-u"], {
+    GIT_OPTIONAL_LOCKS: "0",
+  });
   const fields = raw.split("\0");
   const entries: Array<{ path: string; x: string; y: string }> = [];
 
@@ -85,12 +100,12 @@ async function readStatus(cwd: string) {
   return entries.filter((entry) => !entry.path.endsWith("/"));
 }
 
-export async function stagedFiles(cwd: string): Promise<StagedFiles> {
+export async function stagedFiles(repo: GitRepository): Promise<StagedFiles> {
   const working = new Set<string>();
   const changed: Array<string> = [];
   const deleted: Array<string> = [];
 
-  for (const { path, x, y } of await readStatus(cwd)) {
+  for (const { path, x, y } of await readStatus(repo)) {
     if (!"AMRCT".includes(x) || working.has(path)) {
       continue;
     }
@@ -107,14 +122,14 @@ export async function stagedFiles(cwd: string): Promise<StagedFiles> {
 }
 
 /** Files with changes that are not staged, including untracked ones. */
-export async function unstagedFiles(cwd: string): Promise<Array<string>> {
-  const entries = await readStatus(cwd);
+export async function unstagedFiles(repo: GitRepository): Promise<Array<string>> {
+  const entries = await readStatus(repo);
   return [...new Set(entries.filter(({ y }) => y !== " " && y !== "D").map(({ path }) => path))];
 }
 
 /** Files that `git diff <refs>` reports as added, copied, modified or renamed. */
-export async function diffFiles(cwd: string, refs: Array<string>): Promise<Array<string>> {
-  const out = await git(cwd, [
+export async function diffFiles(repo: GitRepository, refs: Array<string>): Promise<Array<string>> {
+  const out = await gitIn(repo, [
     "diff",
     "--name-only",
     "--no-ext-diff",
@@ -143,29 +158,45 @@ export async function hooksInfo(cwd: string): Promise<{ dir: string; external: b
   }
 }
 
-export async function repoPaths(
-  cwd: string,
-): Promise<{ gitDir: string; root: string } | undefined> {
-  delete process.env.GIT_DIR;
-  delete process.env.GIT_WORK_TREE;
-
+/** Resolve Git paths for one staged run without changing the calling process. */
+export async function openRepository(cwd: string, inherited = process.env): Promise<GitRepository> {
+  // Use cwd to discover the worktree, as before, but keep inherited index selection.
+  const env = { ...inherited, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
+  let out: string;
   try {
-    const out = await git(cwd, ["rev-parse", "--show-toplevel", "--absolute-git-dir"]);
-    const [root, gitDir] = out.split(/\r?\n/u);
-    return root && gitDir ? { gitDir: normalize(gitDir), root: normalize(root) } : undefined;
-  } catch {
-    return;
+    out = await git(
+      cwd,
+      [
+        "rev-parse",
+        "--path-format=absolute",
+        "--show-toplevel",
+        "--absolute-git-dir",
+        "--git-path",
+        "index",
+      ],
+      env,
+    );
+  } catch (error) {
+    if (/^(?:fatal: )?not a git repository\b/imu.test(errorMessage(error))) {
+      throw codedError("ENOTGIT", `Not a git repository: ${cwd}`, error);
+    }
+    throw error;
   }
+  const [root, gitDir, index, ...extra] = out.replace(/\r?\n$/u, "").split(/\r?\n/u);
+  if (!root || !gitDir || !index || extra.length > 0) {
+    throw new Error("Could not read the Git worktree and index paths.");
+  }
+  return {
+    env: inherited.GIT_INDEX_FILE === undefined ? env : { ...env, GIT_INDEX_FILE: index },
+    gitDir: normalize(gitDir),
+    indexPath: realPath(normalize(index)),
+    root: normalize(root),
+  };
 }
 
 export async function toplevel(cwd: string): Promise<string> {
   const out = await git(cwd, ["rev-parse", "--show-toplevel"]);
   return out.trim();
-}
-
-async function indexPath(cwd: string): Promise<string> {
-  const path = await git(cwd, ["rev-parse", "--git-path", "index"]);
-  return realPath(resolve(cwd, path.replace(/\r?\n$/u, "")));
 }
 
 /**
@@ -200,8 +231,8 @@ function restoreIndex(snapshot: string, index: string): void {
  * index file that Git may expire. A failure leaves no file at `path` that this call made.
  * The result puts the copy back over the index it came from.
  */
-export async function snapshotIndex(cwd: string, path: string): Promise<IndexSnapshot> {
-  const index = await indexPath(cwd);
+export async function snapshotIndex(repo: GitRepository, path: string): Promise<IndexSnapshot> {
+  const index = repo.indexPath;
   if (!existsSync(index)) {
     // A fresh repository has no index. The marker still locks the backup workflow.
     writeFileSync(path, "", { flag: "wx" });
@@ -221,9 +252,9 @@ export async function snapshotIndex(cwd: string, path: string): Promise<IndexSna
   copyIndex(index, path, constants.COPYFILE_EXCL);
   try {
     const env = { GIT_INDEX_FILE: path };
-    const shared = await git(cwd, ["rev-parse", "--shared-index-path"], env);
+    const shared = await gitIn(repo, ["rev-parse", "--shared-index-path"], env);
     if (shared.trim()) {
-      await git(cwd, ["update-index", "--no-split-index"], env);
+      await gitIn(repo, ["update-index", "--no-split-index"], env);
     }
   } catch (error) {
     rmSync(path, { force: true });
@@ -232,15 +263,15 @@ export async function snapshotIndex(cwd: string, path: string): Promise<IndexSna
   return { restore: () => restoreIndex(path, index) };
 }
 
-export async function stage(cwd: string, paths: Array<string>): Promise<void> {
+export async function stage(repo: GitRepository, paths: Array<string>): Promise<void> {
   if (paths.length > 0) {
-    await git(cwd, ["--literal-pathspecs", "add", "-A", "--", ...paths]);
+    await gitIn(repo, ["--literal-pathspecs", "add", "-A", "--", ...paths]);
   }
 }
 
 /** Whether staging `paths` leaves anything to commit. The real index stays as it is. */
-export async function wouldChange(cwd: string, paths: Array<string>): Promise<boolean> {
-  const index = await indexPath(cwd);
+export async function wouldChange(repo: GitRepository, paths: Array<string>): Promise<boolean> {
+  const index = repo.indexPath;
   const copy = `${index}.tinyhooks-check`;
   const env = { GIT_INDEX_FILE: copy };
   try {
@@ -248,9 +279,9 @@ export async function wouldChange(cwd: string, paths: Array<string>): Promise<bo
       copyIndex(index, copy);
     }
     if (paths.length > 0) {
-      await git(cwd, ["--literal-pathspecs", "add", "-A", "--", ...paths], env);
+      await gitIn(repo, ["--literal-pathspecs", "add", "-A", "--", ...paths], env);
     }
-    const changed = await git(cwd, ["diff", "--cached", "--name-only"], env);
+    const changed = await gitIn(repo, ["diff", "--cached", "--name-only"], env);
     return changed.trim() !== "";
   } finally {
     rmSync(copy, { force: true });
@@ -258,21 +289,28 @@ export async function wouldChange(cwd: string, paths: Array<string>): Promise<bo
 }
 
 export async function writePatch(
-  cwd: string,
+  repo: GitRepository,
   output: string,
   files: Array<string> = [],
 ): Promise<void> {
   const paths = files.length > 0 ? ["--", ...files] : [];
-  await git(cwd, ["--literal-pathspecs", "diff", ...DIFF_ARGS, "--output", output, ...paths]);
+  await gitIn(repo, ["--literal-pathspecs", "diff", ...DIFF_ARGS, "--output", output, ...paths]);
 }
 
-export async function applyPatch(cwd: string, patch: string): Promise<void> {
-  await git(cwd, ["apply", ...APPLY_ARGS, patch]);
+export async function applyPatch(repo: GitRepository, patch: string): Promise<void> {
+  await gitIn(repo, ["apply", ...APPLY_ARGS, patch]);
 }
 
 /** List indexed paths that are files or symlinks, not submodule directories. */
-async function indexedFiles(cwd: string, paths: Array<string>): Promise<Array<string>> {
-  const out = await git(cwd, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", ...paths]);
+async function indexedFiles(repo: GitRepository, paths: Array<string>): Promise<Array<string>> {
+  const out = await gitIn(repo, [
+    "--literal-pathspecs",
+    "ls-files",
+    "--stage",
+    "-z",
+    "--",
+    ...paths,
+  ]);
   return filesFromIndex(out);
 }
 
@@ -294,12 +332,12 @@ function refuseDirectory(path: string): never {
 }
 
 /** A forced checkout could delete untracked files in a directory replacing an indexed file. */
-export async function assertCheckoutSafe(cwd: string, paths: Array<string>): Promise<void> {
-  const directories = paths.filter((path) => isDirectory(cwd, path));
+export async function assertCheckoutSafe(repo: GitRepository, paths: Array<string>): Promise<void> {
+  const directories = paths.filter((path) => isDirectory(repo.root, path));
   if (directories.length === 0) {
     return;
   }
-  const files = new Set(await indexedFiles(cwd, directories));
+  const files = new Set(await indexedFiles(repo, directories));
   for (const path of directories) {
     if (files.has(path)) {
       refuseDirectory(path);
@@ -307,31 +345,31 @@ export async function assertCheckoutSafe(cwd: string, paths: Array<string>): Pro
   }
 }
 
-export async function checkout(cwd: string, paths: Array<string>): Promise<void> {
+export async function checkout(repo: GitRepository, paths: Array<string>): Promise<void> {
   if (paths.length > 0) {
-    await assertCheckoutSafe(cwd, paths);
-    await git(cwd, ["--literal-pathspecs", "checkout", "-q", "--force", "--", ...paths]);
+    await assertCheckoutSafe(repo, paths);
+    await gitIn(repo, ["--literal-pathspecs", "checkout", "-q", "--force", "--", ...paths]);
   }
 }
 
-export async function checkoutTracked(cwd: string): Promise<void> {
-  const out = await git(cwd, ["ls-files", "--stage", "-z", "--", "."]);
+export async function checkoutTracked(repo: GitRepository): Promise<void> {
+  const out = await gitIn(repo, ["ls-files", "--stage", "-z", "--", "."]);
   // `git checkout -- .` fails when the index holds no file at all.
   if (!out) {
     return;
   }
   for (const path of filesFromIndex(out)) {
-    if (isDirectory(cwd, path)) {
+    if (isDirectory(repo.root, path)) {
       refuseDirectory(path);
     }
   }
-  await git(cwd, ["checkout", "-q", "--force", "--", "."]);
+  await gitIn(repo, ["checkout", "-q", "--force", "--", "."]);
 }
 
-export async function removeIntentToAdd(cwd: string): Promise<void> {
+export async function removeIntentToAdd(repo: GitRepository): Promise<void> {
   // `git diff` against the index lists nothing as added except `git add -N` files.
-  const out = await git(cwd, ["diff", "--name-only", "--no-relative", "--diff-filter=A", "-z"]);
+  const out = await gitIn(repo, ["diff", "--name-only", "--no-relative", "--diff-filter=A", "-z"]);
   for (const path of out.split("\0").filter(Boolean)) {
-    rmSync(resolve(cwd, path), { force: true });
+    rmSync(resolve(repo.root, path), { force: true });
   }
 }

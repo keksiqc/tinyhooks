@@ -7,9 +7,9 @@ import { runWithBackup } from "./backup.ts";
 import { formatValidHooks, isHookName, loadConfig, resolveSettings } from "./config.ts";
 import type { Commands, StagedSettings } from "./config.ts";
 import { envWithBin } from "./exec.ts";
-import { hooksInfo, realPath, repoPaths, toplevel, toPosix } from "./git.ts";
+import { hooksInfo, openRepository, realPath, toplevel, toPosix } from "./git.ts";
 import { commandScript, installManagedHooks, removeManagedHooks } from "./hooks.ts";
-import { createCommandGroups, runCommandGroups, selectFiles } from "./staged.ts";
+import { createCommandGroups, runCommandGroups, selectFiles, selectionMode } from "./staged.ts";
 import type { FileSelection, ProgressObserver } from "./staged.ts";
 
 export interface InstallResult {
@@ -128,6 +128,7 @@ export async function runStaged({
   unstaged,
   ...settings
 }: StagedOptions = {}): Promise<StagedResult> {
+  const mode = selectionMode({ diff, unstaged });
   if (!config) {
     throw new Error(
       'No staged tasks configured. Add a "staged" key to your tinyhooks configuration.',
@@ -135,13 +136,9 @@ export async function runStaged({
   }
 
   const projectDir = realPath(cwd);
-  const paths = await repoPaths(projectDir);
-  if (!paths) {
-    throw new Error("Not a git repository.");
-  }
-
-  const { gitDir, root } = paths;
-  const { changed, deleted, label, working } = await selectFiles(root, { diff, unstaged });
+  const repo = await openRepository(projectDir);
+  const { root } = repo;
+  const { changed, deleted, label, working } = await selectFiles(repo, mode);
   // Patterns match relative to cwd. Git protects and restages staged paths across the repo.
   const groups = createCommandGroups({ config, cwd: projectDir, files: working, rootPath: root });
   const result = { files: working.length, label, matched: groups.length > 0 };
@@ -156,16 +153,15 @@ export async function runStaged({
       runCommandGroups(groups, {
         bail,
         cwd: root,
-        env: envWithBin(projectDir),
+        env: envWithBin(projectDir, repo.env),
         onProgress,
         parallel,
         step: `Running tasks for ${label} files`,
       }),
-    gitDir,
     hidePaths: [...changed, ...deleted],
     onProgress,
     restagePaths: restage && label === "staged" ? working : undefined,
-    root,
+    repo,
   });
   return result;
 }

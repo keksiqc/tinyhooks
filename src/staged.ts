@@ -6,7 +6,7 @@ import { toCommandList } from "./config.ts";
 import type { Commands } from "./config.ts";
 import { codedError, errorCode, errorMessage, run } from "./exec.ts";
 import { diffFiles, stagedFiles, toPosix, unstagedFiles } from "./git.ts";
-import type { StagedFiles } from "./git.ts";
+import type { GitRepository, StagedFiles } from "./git.ts";
 import { createMatcher } from "./glob.ts";
 
 /** Which files the commands get. Without `diff` or `unstaged` they are the staged files. */
@@ -17,25 +17,36 @@ export interface FileSelection {
   unstaged?: boolean;
 }
 
+type SelectionMode = { kind: "staged" | "unstaged" } | { kind: "diff"; refs: Array<string> };
+
+export function selectionMode({ diff, unstaged }: FileSelection): SelectionMode {
+  if (diff !== undefined) {
+    if (unstaged) {
+      throw new Error("Choose either --diff or --unstaged, not both.");
+    }
+    return { kind: "diff", refs: diff };
+  }
+  return { kind: unstaged ? "unstaged" : "staged" };
+}
+
 export interface Selected extends StagedFiles {
   label: "changed" | "staged" | "unstaged";
 }
 
-export async function selectFiles(
-  root: string,
-  { diff, unstaged }: FileSelection,
-): Promise<Selected> {
-  if (diff && unstaged) {
-    throw new Error('Choose either "diff" or "unstaged", not both.');
-  }
-  if (!diff && !unstaged) {
-    return { ...(await stagedFiles(root)), label: "staged" };
+export async function selectFiles(repo: GitRepository, mode: SelectionMode): Promise<Selected> {
+  if (mode.kind === "staged") {
+    return { ...(await stagedFiles(repo)), label: "staged" };
   }
 
-  const files = diff ? await diffFiles(root, diff) : await unstagedFiles(root);
+  const files = mode.kind === "diff" ? await diffFiles(repo, mode.refs) : await unstagedFiles(repo);
   // A diff between two commits can name files that the working tree no longer has.
-  const working = files.filter((file) => existsSync(resolve(root, file)));
-  return { changed: [], deleted: [], label: diff ? "changed" : "unstaged", working };
+  const working = files.filter((file) => existsSync(resolve(repo.root, file)));
+  return {
+    changed: [],
+    deleted: [],
+    label: mode.kind === "diff" ? "changed" : "unstaged",
+    working,
+  };
 }
 
 const PLATFORM_ARG_LENGTHS: Partial<Record<NodeJS.Platform, number>> = {

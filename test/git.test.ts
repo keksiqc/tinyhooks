@@ -1,10 +1,49 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { snapshotIndex } from "../src/git.ts";
-import { testRepo } from "./helpers.ts";
+import { run } from "../src/exec.ts";
+import { openRepository, snapshotIndex } from "../src/git.ts";
+import { testRepo, testTempDir } from "./helpers.ts";
+
+describe("openRepository", () => {
+  it("keeps inherited process variables untouched and resolves the active index from a subdirectory", async () => {
+    const r = testRepo({ "a.js": "one\n" });
+    const subdirectory = join(r.dir, "sub");
+    mkdirSync(subdirectory);
+    const root = realpathSync.native(r.dir);
+    vi.stubEnv("GIT_DIR", "do-not-mutate-git-dir");
+    vi.stubEnv("GIT_WORK_TREE", "do-not-mutate-worktree");
+    vi.stubEnv("GIT_INDEX_FILE", "alternate-index");
+    try {
+      const opened = await openRepository(subdirectory);
+      expect(opened.root).toBe(root);
+      expect(opened.indexPath).toBe(join(root, "alternate-index"));
+      expect(process.env.GIT_DIR).toBe("do-not-mutate-git-dir");
+      expect(process.env.GIT_WORK_TREE).toBe("do-not-mutate-worktree");
+      expect(process.env.GIT_INDEX_FILE).toBe("alternate-index");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("distinguishes missing repositories from Git config failures", async () => {
+    const r = testRepo();
+    const outside = testTempDir();
+    await expect(openRepository(outside.dir)).rejects.toMatchObject({ code: "ENOTGIT" });
+    r.write(".git/config", "[broken\n");
+    await expect(openRepository(r.dir)).rejects.toThrow("bad config");
+  });
+
+  it("can read stdout without losing Git diagnostics on failure", async () => {
+    const echo = "process.stdout.write('value'); process.stderr.write('warning');";
+    await expect(run(process.execPath, ["-e", echo], { stdoutOnly: true })).resolves.toBe("value");
+    await expect(
+      run(process.execPath, ["-e", `${echo} process.exitCode = 1;`], { stdoutOnly: true }),
+    ).rejects.toThrow("warning");
+  });
+});
 
 describe("snapshotIndex", () => {
   it("puts the snapshot back over the index it came from", async () => {
@@ -12,7 +51,7 @@ describe("snapshotIndex", () => {
     const path = join(r.dir, ".git", "snapshot");
     const staged = r.git("ls-files", "--stage");
 
-    const snapshot = await snapshotIndex(r.dir, path);
+    const snapshot = await snapshotIndex(await openRepository(r.dir), path);
     r.write("b.js", "two\n");
     r.git("add", "b.js");
     snapshot.restore();
@@ -25,7 +64,7 @@ describe("snapshotIndex", () => {
     const path = join(r.dir, ".git", "snapshot");
     writeFileSync(path, "another run");
 
-    await expect(snapshotIndex(r.dir, path)).rejects.toThrow("EEXIST");
+    await expect(snapshotIndex(await openRepository(r.dir), path)).rejects.toThrow("EEXIST");
 
     expect(readFileSync(path, "utf8")).toBe("another run");
   });
@@ -35,7 +74,7 @@ describe("snapshotIndex", () => {
     const path = join(r.dir, ".git", "snapshot");
     writeFileSync(join(r.dir, ".git", "index"), "not an index");
 
-    await expect(snapshotIndex(r.dir, path)).rejects.toThrow(/index/iu);
+    await expect(snapshotIndex(await openRepository(r.dir), path)).rejects.toThrow(/index/iu);
 
     expect(existsSync(path)).toBe(false);
   });
@@ -43,7 +82,7 @@ describe("snapshotIndex", () => {
   it("keeps the snapshot when the restore fails", async () => {
     const r = testRepo({ "a.js": "one\n" });
     const path = join(r.dir, ".git", "snapshot");
-    const snapshot = await snapshotIndex(r.dir, path);
+    const snapshot = await snapshotIndex(await openRepository(r.dir), path);
     writeFileSync(join(r.dir, ".git", "index.lock"), "other writer");
 
     expect(() => snapshot.restore()).toThrow("EEXIST");

@@ -59,7 +59,7 @@ describe("loadConfig", () => {
   });
 
   it.runIf(canTestFilePermissions)(
-    "skips an inaccessible directory during discovery and reports it for an explicit path",
+    "reports inaccessible configuration paths both in discovery and when explicit",
     async () => {
       const hooks = { "pre-commit": "echo ok" };
       const r = repo({ ".tinyhooks.json": json({ hooks }) });
@@ -67,7 +67,7 @@ describe("loadConfig", () => {
       await mkdir(configDir, { mode: 0o000 });
 
       try {
-        await expect(loadConfig(r.dir)).resolves.toMatchObject({ hooks });
+        await expect(loadConfig(r.dir)).rejects.toMatchObject({ cause: { code: "EACCES" } });
         await expect(loadConfig(r.dir, { file: ".config/tinyhooks.json" })).rejects.toMatchObject({
           cause: { code: "EACCES" },
         });
@@ -78,14 +78,14 @@ describe("loadConfig", () => {
   );
 
   it.skipIf(process.platform === "win32")(
-    "skips an optional candidate with a symlink loop",
+    "reports a symlink loop even for a discovered candidate",
     async () => {
       const hooks = { "pre-commit": "echo ok" };
       const r = repo({ ".tinyhooks.json": json({ hooks }) });
       const file = "tinyhooks.json";
       await symlink(file, join(r.dir, file));
 
-      await expect(loadConfig(r.dir)).resolves.toMatchObject({ hooks });
+      await expect(loadConfig(r.dir)).rejects.toMatchObject({ cause: { code: "ELOOP" } });
       await expect(loadConfig(r.dir, { file })).rejects.toMatchObject({ cause: { code: "ELOOP" } });
     },
   );

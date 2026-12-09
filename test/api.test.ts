@@ -96,6 +96,14 @@ describe("runStaged", () => {
     await run(r, { config, allowEmpty: true });
   });
 
+  it("rejects conflicting file selection options through the library API", async () => {
+    const r = repo({});
+
+    await expect(run(r, { config: FMT_JS, diff: [], unstaged: true })).rejects.toThrow(
+      "Choose either --diff or --unstaged, not both.",
+    );
+  });
+
   it("does nothing when no staged file matches", async () => {
     const r = repo({ "a.css": "one\n" });
     r.write("a.css", "uno\n");

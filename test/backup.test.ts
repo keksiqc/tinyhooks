@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -14,33 +15,38 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { runWithBackup } from "../src/backup.ts";
 import type { BackupOptions } from "../src/backup.ts";
-import { stagedFiles } from "../src/git.ts";
+import { openRepository, stagedFiles } from "../src/git.ts";
 import type { Progress } from "../src/staged.ts";
 import { FMT, tinyWith, testRepo } from "./helpers.ts";
 import type { Repo } from "./helpers.ts";
 
 const repo = (files: Record<string, string>) => testRepo({ "fmt.js": FMT, ...files });
 
-const patchPaths = (r: Repo) => ({
-  original: join(r.dir, ".git", "tinyhooks.patch"),
-  unstaged: join(r.dir, ".git", "tinyhooks_partial.patch"),
-  index: join(r.dir, ".git", "tinyhooks.index"),
-});
+function patchPaths(r: Repo) {
+  // Git reports the full path even when the Windows temp folder uses an 8.3 name.
+  const gitDir = realpathSync.native(join(r.dir, ".git"));
+  return {
+    original: join(gitDir, "tinyhooks.patch"),
+    unstaged: join(gitDir, "tinyhooks_partial.patch"),
+    index: join(gitDir, "tinyhooks.index"),
+  };
+}
 
 async function work(
   r: Repo,
   execute: () => Promise<void> | void,
-  options: Partial<BackupOptions> = {},
+  { gitDir, ...options }: Partial<BackupOptions> & { gitDir?: string } = {},
 ) {
-  const { working, changed, deleted } = await stagedFiles(r.dir);
+  const discovered = await openRepository(r.dir);
+  const repo = gitDir === undefined ? discovered : { ...discovered, gitDir };
+  const { working, changed, deleted } = await stagedFiles(repo);
   const steps: Array<Progress> = [];
   const promise = runWithBackup({
     execute: async () => execute(),
-    gitDir: join(r.dir, ".git"),
     hidePaths: [...changed, ...deleted],
     onProgress: (step) => steps.push(step),
     restagePaths: working,
-    root: r.dir,
+    repo,
     ...options,
   });
   return { promise, steps };
