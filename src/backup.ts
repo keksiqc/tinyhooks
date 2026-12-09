@@ -1,9 +1,9 @@
 // Snapshot before the staged commands run, and restore after. Losing user changes is the
 // failure this file exists to prevent.
-import { existsSync, statSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, statSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
 
-import { codedError, errorCode } from "./exec.ts";
+import { codedError, errorCode } from './exec.ts';
 import {
   applyPatch,
   assertCheckoutSafe,
@@ -14,13 +14,13 @@ import {
   stage,
   wouldChange,
   writePatch,
-} from "./git.ts";
-import type { GitRepository, IndexSnapshot } from "./git.ts";
-import { notifyProgress } from "./staged.ts";
-import type { ProgressObserver } from "./staged.ts";
+} from './git.ts';
+import type { GitRepository, IndexSnapshot } from './git.ts';
+import { notifyProgress } from './staged.ts';
+import type { ProgressObserver } from './staged.ts';
 
 const hasContent = (path: string) => existsSync(path) && statSync(path).size > 0;
-const listPaths = (paths: Array<string>) => paths.map((path) => `  ${path}`).join("\n");
+const listPaths = (paths: Array<string>) => paths.map((path) => `  ${path}`).join('\n');
 
 export interface BackupOptions {
   allowEmpty?: boolean;
@@ -35,10 +35,10 @@ function observeSteps(observer: ProgressObserver | undefined) {
   return async <T>(title: string, run: () => T | Promise<T>): Promise<T> => {
     try {
       const result = await run();
-      notifyProgress(observer, { state: "done", step: title });
+      notifyProgress(observer, { state: 'done', step: title });
       return result;
     } catch (error) {
-      notifyProgress(observer, { state: "fail", step: title });
+      notifyProgress(observer, { state: 'fail', step: title });
       throw error;
     }
   };
@@ -71,7 +71,7 @@ function removeBackups(backups: Array<string>) {
     }
   }
   if (failures.length > 0) {
-    throw new Error(failures.join("\n"));
+    throw new Error(failures.join('\n'));
   }
 }
 
@@ -84,8 +84,8 @@ async function restoreHidden(repo: GitRepository, patch: string): Promise<void> 
   } catch (error) {
     // A three-way apply can write the hidden edits into the real index.
     throw codedError(
-      "EUNSTAGEDRESTORE",
-      "Task changes overlap with unstaged edits. tinyhooks cannot safely keep both.",
+      'EUNSTAGEDRESTORE',
+      'Task changes overlap with unstaged edits. tinyhooks cannot safely keep both.',
       error,
     );
   }
@@ -114,9 +114,9 @@ export async function runWithBackup({
   execute,
   onProgress,
 }: BackupOptions): Promise<void> {
-  const original = join(repo.gitDir, "tinyhooks.patch");
-  const hidden = join(repo.gitDir, "tinyhooks_partial.patch");
-  const indexPath = join(repo.gitDir, "tinyhooks.index");
+  const original = join(repo.gitDir, 'tinyhooks.patch');
+  const hidden = join(repo.gitDir, 'tinyhooks_partial.patch');
+  const indexPath = join(repo.gitDir, 'tinyhooks.index');
   const backups = [original, hidden, indexPath];
 
   assertNoLeftovers(backups);
@@ -127,7 +127,7 @@ export async function runWithBackup({
   const clean = async (report: boolean) => {
     try {
       if (report) {
-        await step("Cleaning up recovery files", () => removeBackups(backups));
+        await step('Cleaning up recovery files', () => removeBackups(backups));
       } else {
         removeBackups(backups);
       }
@@ -137,7 +137,7 @@ export async function runWithBackup({
   };
 
   let ownsBackups = false;
-  const index = await step("Preparing tinyhooks", async () => {
+  const index = await step('Preparing tinyhooks', async () => {
     // The exclusive snapshot also prevents overlapping runs from writing the same patches.
     const snapshot = await snapshotIndex(repo, indexPath);
     ownsBackups = true;
@@ -148,32 +148,32 @@ export async function runWithBackup({
     if (ownsBackups) {
       await clean(false);
     }
-    throw new AggregateError(errors, "Staged tasks failed");
+    throw new AggregateError(errors, 'Staged tasks failed');
   });
 
   try {
     if (hidePaths.length > 0) {
-      await step("Backing up unstaged changes for staged files", async () => {
+      await step('Backing up unstaged changes for staged files', async () => {
         await writePatch(repo, hidden, hidePaths);
         await checkout(repo, hidePaths);
       });
     }
     await execute();
     if (restagePaths !== undefined) {
-      await step("Applying modifications from tasks", async () => {
+      await step('Applying modifications from tasks', async () => {
         if (!allowEmpty && !(await wouldChange(repo, restagePaths))) {
-          throw codedError("EEMPTYCOMMIT", "The commit would be empty.");
+          throw codedError('EEMPTYCOMMIT', 'The commit would be empty.');
         }
         await stage(repo, restagePaths);
       });
     }
     if (hidePaths.length > 0) {
-      await step("Restoring unstaged changes for staged files", () => restoreHidden(repo, hidden));
+      await step('Restoring unstaged changes for staged files', () => restoreHidden(repo, hidden));
     }
   } catch (error) {
     errors.push(error);
     try {
-      await step("Restoring to original state because of errors", () =>
+      await step('Restoring to original state because of errors', () =>
         rollback(repo, index, original),
       );
     } catch (rollbackError) {
@@ -182,12 +182,12 @@ export async function runWithBackup({
       if (kept.length > 0) {
         errors.push(keptBackupsError(kept));
       }
-      throw new AggregateError(errors, "Staged tasks failed", { cause: rollbackError });
+      throw new AggregateError(errors, 'Staged tasks failed', { cause: rollbackError });
     }
   }
 
   await clean(true);
   if (errors.length > 0) {
-    throw new AggregateError(errors, "Staged tasks failed");
+    throw new AggregateError(errors, 'Staged tasks failed');
   }
 }

@@ -1,13 +1,13 @@
 // Which files the staged step takes, which commands get them, and running those.
-import { existsSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { existsSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 
-import { toCommandList } from "./config.ts";
-import type { Commands } from "./config.ts";
-import { codedError, errorCode, errorMessage, run } from "./exec.ts";
-import { diffFiles, stagedFiles, toPosix, unstagedFiles } from "./git.ts";
-import type { GitRepository, StagedFiles } from "./git.ts";
-import { createMatcher } from "./glob.ts";
+import { toCommandList } from './config.ts';
+import type { Commands } from './config.ts';
+import { codedError, errorCode, errorMessage, run } from './exec.ts';
+import { diffFiles, stagedFiles, toPosix, unstagedFiles } from './git.ts';
+import type { GitRepository, StagedFiles } from './git.ts';
+import { createMatcher } from './glob.ts';
 
 /** Which files the commands get. Without `diff` or `unstaged` they are the staged files. */
 export interface FileSelection {
@@ -17,34 +17,34 @@ export interface FileSelection {
   unstaged?: boolean;
 }
 
-type SelectionMode = { kind: "staged" | "unstaged" } | { kind: "diff"; refs: Array<string> };
+type SelectionMode = { kind: 'staged' | 'unstaged' } | { kind: 'diff'; refs: Array<string> };
 
 export function selectionMode({ diff, unstaged }: FileSelection): SelectionMode {
   if (diff !== undefined) {
     if (unstaged) {
-      throw new Error("Choose either --diff or --unstaged, not both.");
+      throw new Error('Choose either --diff or --unstaged, not both.');
     }
-    return { kind: "diff", refs: diff };
+    return { kind: 'diff', refs: diff };
   }
-  return { kind: unstaged ? "unstaged" : "staged" };
+  return { kind: unstaged ? 'unstaged' : 'staged' };
 }
 
 export interface Selected extends StagedFiles {
-  label: "changed" | "staged" | "unstaged";
+  label: 'changed' | 'staged' | 'unstaged';
 }
 
 export async function selectFiles(repo: GitRepository, mode: SelectionMode): Promise<Selected> {
-  if (mode.kind === "staged") {
-    return { ...(await stagedFiles(repo)), label: "staged" };
+  if (mode.kind === 'staged') {
+    return { ...(await stagedFiles(repo)), label: 'staged' };
   }
 
-  const files = mode.kind === "diff" ? await diffFiles(repo, mode.refs) : await unstagedFiles(repo);
+  const files = mode.kind === 'diff' ? await diffFiles(repo, mode.refs) : await unstagedFiles(repo);
   // A diff between two commits can name files that the working tree no longer has.
   const working = files.filter((file) => existsSync(resolve(repo.root, file)));
   return {
     changed: [],
     deleted: [],
-    label: mode.kind === "diff" ? "changed" : "unstaged",
+    label: mode.kind === 'diff' ? 'changed' : 'unstaged',
     working,
   };
 }
@@ -57,18 +57,18 @@ const MAX_ARG_LENGTH = (PLATFORM_ARG_LENGTHS[process.platform] ?? 131_072) / 2;
 
 /** The error of failed commands. The message is plain text. */
 export interface CommandError extends Error {
-  code: "ECOMMAND";
+  code: 'ECOMMAND';
   failures: Array<Failure>;
 }
 
 export const isCommandError = (error: unknown): error is CommandError =>
-  errorCode(error) === "ECOMMAND";
+  errorCode(error) === 'ECOMMAND';
 
 function commandError(failures: Array<Failure>): Error {
   const message = failures
     .map(({ command, message, pattern }) => `${pattern} > ${command}:\n${message}`)
-    .join("\n\n");
-  return Object.assign(codedError("ECOMMAND", message), { failures });
+    .join('\n\n');
+  return Object.assign(codedError('ECOMMAND', message), { failures });
 }
 
 /**
@@ -105,7 +105,7 @@ export interface Progress {
   command?: string;
   files?: number;
   pattern?: string;
-  state: "done" | "fail" | "skip";
+  state: 'done' | 'fail' | 'skip';
   step: string;
 }
 
@@ -156,14 +156,14 @@ export function createCommandGroups({
   const paths = files.map((file) => {
     const absolute = resolve(rootPath, file);
     const local = relative(cwd, absolute);
-    const outside = local === ".." || local.startsWith(`..${sep}`) || isAbsolute(local);
+    const outside = local === '..' || local.startsWith(`..${sep}`) || isAbsolute(local);
     return { absolute, local: toPosix(local), outside };
   });
 
   return Object.entries(config).flatMap(([pattern, commands]) => {
     const matches = createMatcher(pattern);
     const matched = paths
-      .filter(({ local, outside }) => (pattern.startsWith("../") || !outside) && matches(local))
+      .filter(({ local, outside }) => (pattern.startsWith('../') || !outside) && matches(local))
       .map(({ absolute }) => absolute);
     return matched.length > 0
       ? [{ commands: toCommandList(commands), files: matched, pattern }]
@@ -188,22 +188,22 @@ export interface RunGroupsOptions {
 
 async function runGroup(
   { commands, files, pattern }: CommandGroup,
-  { cwd, env, maxArgLength, onProgress, step = "Running tasks" }: RunGroupsOptions,
+  { cwd, env, maxArgLength, onProgress, step = 'Running tasks' }: RunGroupsOptions,
   signal?: AbortSignal,
 ): Promise<Failure | undefined> {
   let failure: Failure | undefined;
   for (const command of commands) {
-    let state: Progress["state"] = "skip";
+    let state: Progress['state'] = 'skip';
     if (!failure && !signal?.aborted) {
       try {
         for (const chunk of chunkFiles(files, command.length, maxArgLength)) {
-          await run("sh", ["-c", `${command} "$@"`, "sh", ...chunk], { cwd, env, signal });
+          await run('sh', ['-c', `${command} "$@"`, 'sh', ...chunk], { cwd, env, signal });
         }
-        state = "done";
+        state = 'done';
       } catch (error) {
         // A command that `bail` stopped did not fail on its own.
         if (!signal?.aborted) {
-          state = "fail";
+          state = 'fail';
           failure = { command, message: errorMessage(error).trim(), pattern };
         }
       }

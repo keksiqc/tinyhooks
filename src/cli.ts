@@ -1,34 +1,34 @@
 #!/usr/bin/env node
 // The command line: arguments in, one function of `api.ts` run, the result printed and an
 // exit code out.
-import { readFileSync } from "node:fs";
-import { relative } from "node:path";
-import { parseArgs } from "node:util";
+import { readFileSync } from 'node:fs';
+import { relative } from 'node:path';
+import { parseArgs } from 'node:util';
 
-import { install, runHook, runStaged, uninstall } from "./api.ts";
-import type { InstallResult } from "./api.ts";
-import { loadConfig } from "./config.ts";
-import { errorCode, errorMessage } from "./exec.ts";
-import { log } from "./output.ts";
-import { isCommandError } from "./staged.ts";
+import { install, runHook, runStaged, uninstall } from './api.ts';
+import type { InstallResult } from './api.ts';
+import { loadConfig } from './config.ts';
+import { errorCode, errorMessage } from './exec.ts';
+import { log } from './output.ts';
+import { isCommandError } from './staged.ts';
 
 const GLOBAL_OPTIONS = {
-  config: { short: "c", type: "string" },
-  help: { short: "h", type: "boolean" },
-  version: { short: "v", type: "boolean" },
+  config: { short: 'c', type: 'string' },
+  help: { short: 'h', type: 'boolean' },
+  version: { short: 'v', type: 'boolean' },
 } as const;
 
 const STAGED_OPTIONS = {
-  "allow-empty": { type: "boolean" },
-  bail: { type: "boolean" },
-  diff: { type: "boolean" },
-  "no-parallel": { type: "boolean" },
-  "no-restage": { type: "boolean" },
-  quiet: { type: "boolean" },
-  unstaged: { short: "u", type: "boolean" },
+  'allow-empty': { type: 'boolean' },
+  bail: { type: 'boolean' },
+  diff: { type: 'boolean' },
+  'no-parallel': { type: 'boolean' },
+  'no-restage': { type: 'boolean' },
+  quiet: { type: 'boolean' },
+  unstaged: { short: 'u', type: 'boolean' },
 } as const;
 
-const help = (usage: string, summary: string, options = "") => `Usage: tinyhooks ${usage} [options]
+const help = (usage: string, summary: string, options = '') => `Usage: tinyhooks ${usage} [options]
 
 ${summary}
 
@@ -38,9 +38,9 @@ ${options}  -c, --config <path>  Path to a configuration file
   -v, --version        Print the version`;
 
 const HELP = {
-  install: help("install", "Write the configured git hooks"),
+  install: help('install', 'Write the configured git hooks'),
   main: `${help(
-    "[command]",
+    '[command]',
     `Commands:
   install             Write the configured git hooks (default)
   uninstall           Remove the hooks tinyhooks manages
@@ -49,9 +49,9 @@ const HELP = {
   )}
 
 Run \`tinyhooks <command> --help\` for the options of a command.`,
-  run: help("run <hook>", "Run one configured git hook now"),
+  run: help('run <hook>', 'Run one configured git hook now'),
   staged: help(
-    "staged [ref] [ref]",
+    'staged [ref] [ref]',
     'Run the commands of the "staged" key',
     `  -u, --unstaged       Run on the files with unstaged changes
   --diff               Run on the files of \`git diff [ref] [ref]\`
@@ -62,14 +62,14 @@ Run \`tinyhooks <command> --help\` for the options of a command.`,
   --quiet              Hide the progress
 `,
   ),
-  uninstall: help("uninstall", "Remove the hooks tinyhooks manages"),
+  uninstall: help('uninstall', 'Remove the hooks tinyhooks manages'),
 };
 
-type Command = Exclude<keyof typeof HELP, "main">;
+type Command = Exclude<keyof typeof HELP, 'main'>;
 
-const isCommand = (name: string): name is Command => name !== "main" && Object.hasOwn(HELP, name);
+const isCommand = (name: string): name is Command => name !== 'main' && Object.hasOwn(HELP, name);
 
-type Flags = Partial<Record<keyof typeof STAGED_OPTIONS | "help" | "version", boolean>>;
+type Flags = Partial<Record<keyof typeof STAGED_OPTIONS | 'help' | 'version', boolean>>;
 
 function parse(args: Array<string>) {
   // The first pass only finds the command, which decides the options of the second.
@@ -81,7 +81,7 @@ function parse(args: Array<string>) {
   if (name !== undefined && !isCommand(name)) {
     throw new Error(`Unknown command \`${name}\``);
   }
-  const options = name === "staged" ? { ...GLOBAL_OPTIONS, ...STAGED_OPTIONS } : GLOBAL_OPTIONS;
+  const options = name === 'staged' ? { ...GLOBAL_OPTIONS, ...STAGED_OPTIONS } : GLOBAL_OPTIONS;
   const { positionals, values } = parseArgs({ allowPositionals: true, args, options });
   const flags: Flags = values;
   return { args: positionals.slice(1), command: name, flags, values };
@@ -89,7 +89,7 @@ function parse(args: Array<string>) {
 
 function rejectExtra(args: Array<string>) {
   if (args.length > 0) {
-    throw new Error(`Unused args: \`${args.join(" ")}\``);
+    throw new Error(`Unused args: \`${args.join(' ')}\``);
   }
 }
 
@@ -121,19 +121,19 @@ function reportInstall({
     log.warn(`Skipped ${name} because tinyhooks did not write the existing hook`);
   }
   if (installed.length === 0 && removed.length === 0 && skipped.length === 0) {
-    log.info("No hooks to install.");
+    log.info('No hooks to install.');
   }
 }
 
 async function installCommand(config: string | undefined) {
-  if (process.env.TINYHOOKS === "0") {
-    log.info("Skipped install because TINYHOOKS=0.");
+  if (process.env.TINYHOOKS === '0') {
+    log.info('Skipped install because TINYHOOKS=0.');
     return 0;
   }
   try {
     reportInstall(await install({ config }));
   } catch (error) {
-    if (errorCode(error) !== "ENOTGIT") {
+    if (errorCode(error) !== 'ENOTGIT') {
       throw error;
     }
     log.warn(`${errorMessage(error)}. Hooks were not installed.`);
@@ -147,14 +147,14 @@ async function uninstallCommand() {
     log.success(`Removed ${name}`);
   }
   if (removed.length === 0) {
-    log.info("No tinyhooks hooks found.");
+    log.info('No tinyhooks hooks found.');
   }
   return 0;
 }
 
 function runCommand([hook, ...rest]: Array<string>, config: string | undefined) {
   if (hook === undefined) {
-    throw new Error("Missing required argument <hook> of `run`.");
+    throw new Error('Missing required argument <hook> of `run`.');
   }
   rejectExtra(rest);
   return runHook(hook, { config });
@@ -166,7 +166,7 @@ function reportFailure(error: unknown) {
   for (const cause of causes) {
     if (isCommandError(cause)) {
       log.failures(cause.failures);
-    } else if (errorCode(cause) === "EEMPTYCOMMIT") {
+    } else if (errorCode(cause) === 'EEMPTYCOMMIT') {
       log.error(`${errorMessage(cause)} Use --allow-empty to allow it.`);
     } else {
       log.error(errorMessage(cause));
@@ -179,13 +179,13 @@ async function stagedCommand({ args, flags, values }: ReturnType<typeof parse>) 
   rejectExtra(diff ? args.slice(2) : args);
   const { options, staged } = await loadConfig(process.cwd(), { file: values.config });
   const settings = {
-    allowEmpty: flags["allow-empty"] ?? options.allowEmpty,
+    allowEmpty: flags['allow-empty'] ?? options.allowEmpty,
     bail: flags.bail ?? options.bail,
-    parallel: flags["no-parallel"] ? false : options.parallel,
-    restage: flags["no-restage"] ? false : options.restage,
+    parallel: flags['no-parallel'] ? false : options.parallel,
+    restage: flags['no-restage'] ? false : options.restage,
   };
   // Ctrl+C reaches the commands too. Stay alive to restore the files after they stop.
-  process.on("SIGINT", () => {});
+  process.on('SIGINT', () => {});
   try {
     const { files, label, matched } = await runStaged({
       ...settings,
@@ -195,7 +195,7 @@ async function stagedCommand({ args, flags, values }: ReturnType<typeof parse>) 
       unstaged: flags.unstaged,
     });
     if (!matched && !flags.quiet) {
-      log.info(files === 0 ? `No ${label} files found.` : "No files match any configured task.");
+      log.info(files === 0 ? `No ${label} files found.` : 'No files match any configured task.');
     }
   } catch (error) {
     reportFailure(error);
@@ -207,37 +207,37 @@ async function stagedCommand({ args, flags, values }: ReturnType<typeof parse>) 
 function readVersion(): string {
   // The same relative path works for `src/cli.ts` and for the built `dist/cli.mjs`.
   const manifest: unknown = JSON.parse(
-    readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   );
-  return typeof manifest === "object" && manifest !== null && "version" in manifest
+  return typeof manifest === 'object' && manifest !== null && 'version' in manifest
     ? String(manifest.version)
-    : "unknown";
+    : 'unknown';
 }
 
 async function main(argv: Array<string>): Promise<number> {
   const parsed = parse(argv);
-  const { args, command = "install", values } = parsed;
+  const { args, command = 'install', values } = parsed;
   if (values.help) {
-    log.print(HELP[parsed.command ?? "main"]);
+    log.print(HELP[parsed.command ?? 'main']);
     return 0;
   }
   if (values.version) {
     log.print(readVersion());
     return 0;
   }
-  const config = typeof values.config === "string" ? values.config : undefined;
+  const config = typeof values.config === 'string' ? values.config : undefined;
   switch (command) {
-    case "run": {
+    case 'run': {
       return runCommand(args, config);
     }
-    case "staged": {
+    case 'staged': {
       return stagedCommand(parsed);
     }
-    case "uninstall": {
+    case 'uninstall': {
       rejectExtra(args);
       return uninstallCommand();
     }
-    case "install": {
+    case 'install': {
       rejectExtra(args);
       return installCommand(config);
     }

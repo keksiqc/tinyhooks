@@ -1,16 +1,16 @@
 // What each command does, as functions that never print. `cli.ts` is the command line over
 // them.
-import { spawn } from "node:child_process";
-import { join, relative, resolve } from "node:path";
+import { spawn } from 'node:child_process';
+import { join, relative, resolve } from 'node:path';
 
-import { runWithBackup } from "./backup.ts";
-import { formatValidHooks, isHookName, loadConfig, resolveSettings } from "./config.ts";
-import type { Commands, StagedSettings } from "./config.ts";
-import { envWithBin } from "./exec.ts";
-import { hooksInfo, openRepository, realPath, toplevel, toPosix } from "./git.ts";
-import { commandScript, installManagedHooks, removeManagedHooks } from "./hooks.ts";
-import { createCommandGroups, runCommandGroups, selectFiles, selectionMode } from "./staged.ts";
-import type { FileSelection, ProgressObserver } from "./staged.ts";
+import { runWithBackup } from './backup.ts';
+import { formatValidHooks, isHookName, loadConfig, resolveSettings } from './config.ts';
+import type { Commands, StagedSettings } from './config.ts';
+import { envWithBin } from './exec.ts';
+import { hooksInfo, openRepository, realPath, toplevel, toPosix } from './git.ts';
+import { commandScript, installManagedHooks, removeManagedHooks } from './hooks.ts';
+import { createCommandGroups, runCommandGroups, selectFiles, selectionMode } from './staged.ts';
+import type { FileSelection, ProgressObserver } from './staged.ts';
 
 export interface InstallResult {
   external: boolean;
@@ -26,7 +26,7 @@ async function relativeRoot(projectRoot: string) {
     const top = await toplevel(projectRoot);
     return toPosix(relative(realPath(top), realPath(projectRoot)));
   } catch {
-    return "";
+    return '';
   }
 }
 
@@ -43,7 +43,7 @@ export async function install({
   const projectRoot = resolve(cwd);
   const { dir: hooksDir, external } = await hooksInfo(projectRoot);
   const { hooks, preserveUnused } = await loadConfig(projectRoot, { file: config });
-  const binDir = toPosix(join(await relativeRoot(projectRoot), "node_modules", ".bin"));
+  const binDir = toPosix(join(await relativeRoot(projectRoot), 'node_modules', '.bin'));
   const { hasForeignEntries, installed, removed, skipped } = installManagedHooks({
     binDir,
     hooks,
@@ -90,13 +90,13 @@ export async function runHook(
   }
 
   return new Promise((resolvePromise, reject) => {
-    const child = spawn("sh", ["-c", commandScript(value)], {
+    const child = spawn('sh', ['-c', commandScript(value)], {
       cwd: projectRoot,
       env: envWithBin(projectRoot),
-      stdio: "inherit",
+      stdio: 'inherit',
     });
-    child.on("error", reject);
-    child.on("close", (code) => resolvePromise(code ?? 1));
+    child.on('error', reject);
+    child.on('close', (code) => resolvePromise(code ?? 1));
   });
 }
 
@@ -110,7 +110,7 @@ export interface StagedOptions extends FileSelection, Partial<StagedSettings> {
 export interface StagedResult {
   /** How many files were selected. */
   files: number;
-  label: "changed" | "staged" | "unstaged";
+  label: 'changed' | 'staged' | 'unstaged';
   /** Whether a pattern matched one of them, so that commands ran. */
   matched: boolean;
 }
@@ -160,7 +160,7 @@ export async function runStaged({
       }),
     hidePaths: [...changed, ...deleted],
     onProgress,
-    restagePaths: restage && label === "staged" ? working : undefined,
+    restagePaths: restage && label === 'staged' ? working : undefined,
     repo,
   });
   return result;

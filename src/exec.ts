@@ -1,6 +1,6 @@
 // Child processes, and the helpers for what they throw.
-import { spawn } from "node:child_process";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { spawn } from 'node:child_process';
+import { delimiter, dirname, join, resolve } from 'node:path';
 
 export interface RunOptions {
   cwd?: string;
@@ -11,10 +11,10 @@ export interface RunOptions {
 
 /** A copy of `env` with every `node_modules/.bin` from `dir` up to the root first on PATH. */
 export function envWithBin(dir: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const key = Object.keys(env).findLast((name) => name.toLowerCase() === "path") ?? "PATH";
+  const key = Object.keys(env).findLast((name) => name.toLowerCase() === 'path') ?? 'PATH';
   const bins: Array<string> = [];
   for (let current = resolve(dir); ; current = dirname(current)) {
-    bins.push(join(current, "node_modules", ".bin"));
+    bins.push(join(current, 'node_modules', '.bin'));
     if (dirname(current) === current) {
       break;
     }
@@ -37,32 +37,32 @@ export function run(
       cwd,
       env,
       signal,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
 
-    let output = "";
+    let output = '';
     const collect = (data: string) => {
       output += data;
     };
-    let stdout = "";
-    child.stdout.setEncoding("utf8").on("data", (data: string) => {
+    let stdout = '';
+    child.stdout.setEncoding('utf8').on('data', (data: string) => {
       if (stdoutOnly) {
         stdout += data;
       } else {
         collect(data);
       }
     });
-    child.stderr.setEncoding("utf8").on("data", collect);
+    child.stderr.setEncoding('utf8').on('data', collect);
 
-    child.on("error", (error) => {
+    child.on('error', (error) => {
       // An abort only sends the kill. Wait for `close`, which comes once the processes have let
       // go of the output pipes, so the caller can touch the files they were using.
-      if (error.name !== "AbortError") {
+      if (error.name !== 'AbortError') {
         reject(error);
       }
     });
-    child.on("close", (code) => {
+    child.on('close', (code) => {
       if (code === 0) {
         resolvePromise(stdoutOnly ? stdout : output);
       } else {
@@ -74,11 +74,11 @@ export function run(
 
 /** What a caller can tell apart: a failed command, an emptied commit, no repository. */
 export type ErrorCode =
-  | "ECOMMAND"
-  | "EDIRECTORYREPLACEMENT"
-  | "EEMPTYCOMMIT"
-  | "ENOTGIT"
-  | "EUNSTAGEDRESTORE";
+  | 'ECOMMAND'
+  | 'EDIRECTORYREPLACEMENT'
+  | 'EEMPTYCOMMIT'
+  | 'ENOTGIT'
+  | 'EUNSTAGEDRESTORE';
 
 export const codedError = (code: ErrorCode, message: string, cause?: unknown): Error =>
   Object.assign(new Error(message, { cause }), { code });
@@ -88,6 +88,6 @@ export const errorMessage = (error: unknown): string =>
 
 /** The `code` of a system error such as `ENOENT`. */
 export const errorCode = (error: unknown): string | undefined =>
-  error instanceof Error && "code" in error && typeof error.code === "string"
+  error instanceof Error && 'code' in error && typeof error.code === 'string'
     ? error.code
     : undefined;

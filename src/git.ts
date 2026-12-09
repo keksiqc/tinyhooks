@@ -10,10 +10,10 @@ import {
   statSync,
   utimesSync,
   writeFileSync,
-} from "node:fs";
-import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from "node:path";
+} from 'node:fs';
+import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 
-import { codedError, errorMessage, run } from "./exec.ts";
+import { codedError, errorMessage, run } from './exec.ts';
 
 /** The real path of `path`. A part that does not exist yet keeps its name. */
 export function realPath(path: string): string {
@@ -28,23 +28,23 @@ export function realPath(path: string): string {
 /** Whether `child` is `parent` or below it. */
 export const isInside = (parent: string, child: string): boolean => {
   const path = relative(parent, child);
-  return path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+  return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
 };
 
 /** The path with forward slashes, as git and the glob matcher write it. */
-export const toPosix = (path: string): string => (sep === "\\" ? path.replaceAll(sep, "/") : path);
+export const toPosix = (path: string): string => (sep === '\\' ? path.replaceAll(sep, '/') : path);
 
-const APPLY_ARGS = ["-v", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
+const APPLY_ARGS = ['-v', '--whitespace=nowarn', '--recount', '--unidiff-zero'];
 const DIFF_ARGS = [
-  "--binary",
-  "--unified=0",
-  "--no-color",
-  "--no-ext-diff",
-  "--no-textconv",
-  "--src-prefix=a/",
-  "--dst-prefix=b/",
-  "--patch",
-  "--submodule=short",
+  '--binary',
+  '--unified=0',
+  '--no-color',
+  '--no-ext-diff',
+  '--no-textconv',
+  '--src-prefix=a/',
+  '--dst-prefix=b/',
+  '--patch',
+  '--submodule=short',
 ];
 
 export interface IndexSnapshot {
@@ -67,7 +67,7 @@ export interface GitRepository {
 
 /** Keep diagnostics out of Git's machine-readable stdout. */
 const git = (cwd: string, args: Array<string>, env = process.env): Promise<string> =>
-  run("git", args, { cwd, env: { ...env, LC_ALL: "C" }, stdoutOnly: true });
+  run('git', args, { cwd, env: { ...env, LC_ALL: 'C' }, stdoutOnly: true });
 
 const gitIn = (
   repo: GitRepository,
@@ -76,14 +76,14 @@ const gitIn = (
 ): Promise<string> => git(repo.root, args, { ...repo.env, ...overrides });
 
 async function readStatus(repo: GitRepository) {
-  const raw = await gitIn(repo, ["status", "--porcelain=v1", "-z", "-u"], {
-    GIT_OPTIONAL_LOCKS: "0",
+  const raw = await gitIn(repo, ['status', '--porcelain=v1', '-z', '-u'], {
+    GIT_OPTIONAL_LOCKS: '0',
   });
-  const fields = raw.split("\0");
+  const fields = raw.split('\0');
   const entries: Array<{ path: string; x: string; y: string }> = [];
 
   for (let i = 0; i < fields.length; i++) {
-    const field = fields[i] ?? "";
+    const field = fields[i] ?? '';
     if (field.length < 4) {
       continue;
     }
@@ -91,13 +91,13 @@ async function readStatus(repo: GitRepository) {
     const x = field.charAt(0);
     const y = field.charAt(1);
     // A rename or a copy is followed by the path it came from.
-    if ("RC".includes(x) || "RC".includes(y)) {
+    if ('RC'.includes(x) || 'RC'.includes(y)) {
       i++;
     }
     entries.push({ path: field.slice(3), x, y });
   }
 
-  return entries.filter((entry) => !entry.path.endsWith("/"));
+  return entries.filter((entry) => !entry.path.endsWith('/'));
 }
 
 export async function stagedFiles(repo: GitRepository): Promise<StagedFiles> {
@@ -106,14 +106,14 @@ export async function stagedFiles(repo: GitRepository): Promise<StagedFiles> {
   const deleted: Array<string> = [];
 
   for (const { path, x, y } of await readStatus(repo)) {
-    if (!"AMRCT".includes(x) || working.has(path)) {
+    if (!'AMRCT'.includes(x) || working.has(path)) {
       continue;
     }
 
     working.add(path);
-    if ("ACMRT".includes(y)) {
+    if ('ACMRT'.includes(y)) {
       changed.push(path);
-    } else if (y === "D") {
+    } else if (y === 'D') {
       deleted.push(path);
     }
   }
@@ -124,35 +124,35 @@ export async function stagedFiles(repo: GitRepository): Promise<StagedFiles> {
 /** Files with changes that are not staged, including untracked ones. */
 export async function unstagedFiles(repo: GitRepository): Promise<Array<string>> {
   const entries = await readStatus(repo);
-  return [...new Set(entries.filter(({ y }) => y !== " " && y !== "D").map(({ path }) => path))];
+  return [...new Set(entries.filter(({ y }) => y !== ' ' && y !== 'D').map(({ path }) => path))];
 }
 
 /** Files that `git diff <refs>` reports as added, copied, modified or renamed. */
 export async function diffFiles(repo: GitRepository, refs: Array<string>): Promise<Array<string>> {
   const out = await gitIn(repo, [
-    "diff",
-    "--name-only",
-    "--no-ext-diff",
-    "--no-relative",
-    "--diff-filter=ACMR",
-    "-z",
-    "--end-of-options",
+    'diff',
+    '--name-only',
+    '--no-ext-diff',
+    '--no-relative',
+    '--diff-filter=ACMR',
+    '-z',
+    '--end-of-options',
     ...refs,
-    "--",
+    '--',
   ]);
-  return out.split("\0").filter(Boolean);
+  return out.split('\0').filter(Boolean);
 }
 
 /** The hooks directory, and whether `core.hooksPath` puts it outside the git directory. */
 export async function hooksInfo(cwd: string): Promise<{ dir: string; external: boolean }> {
   try {
-    const out = await git(cwd, ["rev-parse", "--git-path", "hooks", "--git-common-dir"]);
-    const [hooks = "", common = ""] = out.split(/\r?\n/u);
+    const out = await git(cwd, ['rev-parse', '--git-path', 'hooks', '--git-common-dir']);
+    const [hooks = '', common = ''] = out.split(/\r?\n/u);
     const dir = resolve(cwd, hooks);
     return { dir, external: !isInside(realPath(resolve(cwd, common)), realPath(dir)) };
   } catch (error) {
     if (/not a git repository/iu.test(errorMessage(error))) {
-      throw codedError("ENOTGIT", `Not a git repository: ${cwd}`, error);
+      throw codedError('ENOTGIT', `Not a git repository: ${cwd}`, error);
     }
     throw error;
   }
@@ -167,24 +167,24 @@ export async function openRepository(cwd: string, inherited = process.env): Prom
     out = await git(
       cwd,
       [
-        "rev-parse",
-        "--path-format=absolute",
-        "--show-toplevel",
-        "--absolute-git-dir",
-        "--git-path",
-        "index",
+        'rev-parse',
+        '--path-format=absolute',
+        '--show-toplevel',
+        '--absolute-git-dir',
+        '--git-path',
+        'index',
       ],
       env,
     );
   } catch (error) {
     if (/^(?:fatal: )?not a git repository\b/imu.test(errorMessage(error))) {
-      throw codedError("ENOTGIT", `Not a git repository: ${cwd}`, error);
+      throw codedError('ENOTGIT', `Not a git repository: ${cwd}`, error);
     }
     throw error;
   }
-  const [root, gitDir, index, ...extra] = out.replace(/\r?\n$/u, "").split(/\r?\n/u);
+  const [root, gitDir, index, ...extra] = out.replace(/\r?\n$/u, '').split(/\r?\n/u);
   if (!root || !gitDir || !index || extra.length > 0) {
-    throw new Error("Could not read the Git worktree and index paths.");
+    throw new Error('Could not read the Git worktree and index paths.');
   }
   return {
     env: inherited.GIT_INDEX_FILE === undefined ? env : { ...env, GIT_INDEX_FILE: index },
@@ -195,7 +195,7 @@ export async function openRepository(cwd: string, inherited = process.env): Prom
 }
 
 export async function toplevel(cwd: string): Promise<string> {
-  const out = await git(cwd, ["rev-parse", "--show-toplevel"]);
+  const out = await git(cwd, ['rev-parse', '--show-toplevel']);
   return out.trim();
 }
 
@@ -235,11 +235,11 @@ export async function snapshotIndex(repo: GitRepository, path: string): Promise<
   const index = repo.indexPath;
   if (!existsSync(index)) {
     // A fresh repository has no index. The marker still locks the backup workflow.
-    writeFileSync(path, "", { flag: "wx" });
+    writeFileSync(path, '', { flag: 'wx' });
     return {
       restore: () => {
         const lock = `${index}.lock`;
-        writeFileSync(lock, "", { flag: "wx" });
+        writeFileSync(lock, '', { flag: 'wx' });
         try {
           rmSync(index, { force: true });
         } finally {
@@ -252,9 +252,9 @@ export async function snapshotIndex(repo: GitRepository, path: string): Promise<
   copyIndex(index, path, constants.COPYFILE_EXCL);
   try {
     const env = { GIT_INDEX_FILE: path };
-    const shared = await gitIn(repo, ["rev-parse", "--shared-index-path"], env);
+    const shared = await gitIn(repo, ['rev-parse', '--shared-index-path'], env);
     if (shared.trim()) {
-      await gitIn(repo, ["update-index", "--no-split-index"], env);
+      await gitIn(repo, ['update-index', '--no-split-index'], env);
     }
   } catch (error) {
     rmSync(path, { force: true });
@@ -265,7 +265,7 @@ export async function snapshotIndex(repo: GitRepository, path: string): Promise<
 
 export async function stage(repo: GitRepository, paths: Array<string>): Promise<void> {
   if (paths.length > 0) {
-    await gitIn(repo, ["--literal-pathspecs", "add", "-A", "--", ...paths]);
+    await gitIn(repo, ['--literal-pathspecs', 'add', '-A', '--', ...paths]);
   }
 }
 
@@ -279,10 +279,10 @@ export async function wouldChange(repo: GitRepository, paths: Array<string>): Pr
       copyIndex(index, copy);
     }
     if (paths.length > 0) {
-      await gitIn(repo, ["--literal-pathspecs", "add", "-A", "--", ...paths], env);
+      await gitIn(repo, ['--literal-pathspecs', 'add', '-A', '--', ...paths], env);
     }
-    const changed = await gitIn(repo, ["diff", "--cached", "--name-only"], env);
-    return changed.trim() !== "";
+    const changed = await gitIn(repo, ['diff', '--cached', '--name-only'], env);
+    return changed.trim() !== '';
   } finally {
     rmSync(copy, { force: true });
   }
@@ -293,22 +293,22 @@ export async function writePatch(
   output: string,
   files: Array<string> = [],
 ): Promise<void> {
-  const paths = files.length > 0 ? ["--", ...files] : [];
-  await gitIn(repo, ["--literal-pathspecs", "diff", ...DIFF_ARGS, "--output", output, ...paths]);
+  const paths = files.length > 0 ? ['--', ...files] : [];
+  await gitIn(repo, ['--literal-pathspecs', 'diff', ...DIFF_ARGS, '--output', output, ...paths]);
 }
 
 export async function applyPatch(repo: GitRepository, patch: string): Promise<void> {
-  await gitIn(repo, ["apply", ...APPLY_ARGS, patch]);
+  await gitIn(repo, ['apply', ...APPLY_ARGS, patch]);
 }
 
 /** List indexed paths that are files or symlinks, not submodule directories. */
 async function indexedFiles(repo: GitRepository, paths: Array<string>): Promise<Array<string>> {
   const out = await gitIn(repo, [
-    "--literal-pathspecs",
-    "ls-files",
-    "--stage",
-    "-z",
-    "--",
+    '--literal-pathspecs',
+    'ls-files',
+    '--stage',
+    '-z',
+    '--',
     ...paths,
   ]);
   return filesFromIndex(out);
@@ -316,9 +316,9 @@ async function indexedFiles(repo: GitRepository, paths: Array<string>): Promise<
 
 function filesFromIndex(out: string): Array<string> {
   return out
-    .split("\0")
-    .filter((entry) => entry && !entry.startsWith("160000 "))
-    .map((entry) => entry.slice(entry.indexOf("\t") + 1));
+    .split('\0')
+    .filter((entry) => entry && !entry.startsWith('160000 '))
+    .map((entry) => entry.slice(entry.indexOf('\t') + 1));
 }
 
 const isDirectory = (cwd: string, file: string): boolean =>
@@ -326,7 +326,7 @@ const isDirectory = (cwd: string, file: string): boolean =>
 
 function refuseDirectory(path: string): never {
   throw codedError(
-    "EDIRECTORYREPLACEMENT",
+    'EDIRECTORYREPLACEMENT',
     `Cannot check out ${JSON.stringify(path)}: an indexed file was replaced by a directory. Move the directory aside first.`,
   );
 }
@@ -348,12 +348,12 @@ export async function assertCheckoutSafe(repo: GitRepository, paths: Array<strin
 export async function checkout(repo: GitRepository, paths: Array<string>): Promise<void> {
   if (paths.length > 0) {
     await assertCheckoutSafe(repo, paths);
-    await gitIn(repo, ["--literal-pathspecs", "checkout", "-q", "--force", "--", ...paths]);
+    await gitIn(repo, ['--literal-pathspecs', 'checkout', '-q', '--force', '--', ...paths]);
   }
 }
 
 export async function checkoutTracked(repo: GitRepository): Promise<void> {
-  const out = await gitIn(repo, ["ls-files", "--stage", "-z", "--", "."]);
+  const out = await gitIn(repo, ['ls-files', '--stage', '-z', '--', '.']);
   // `git checkout -- .` fails when the index holds no file at all.
   if (!out) {
     return;
@@ -363,13 +363,13 @@ export async function checkoutTracked(repo: GitRepository): Promise<void> {
       refuseDirectory(path);
     }
   }
-  await gitIn(repo, ["checkout", "-q", "--force", "--", "."]);
+  await gitIn(repo, ['checkout', '-q', '--force', '--', '.']);
 }
 
 export async function removeIntentToAdd(repo: GitRepository): Promise<void> {
   // `git diff` against the index lists nothing as added except `git add -N` files.
-  const out = await gitIn(repo, ["diff", "--name-only", "--no-relative", "--diff-filter=A", "-z"]);
-  for (const path of out.split("\0").filter(Boolean)) {
+  const out = await gitIn(repo, ['diff', '--name-only', '--no-relative', '--diff-filter=A', '-z']);
+  for (const path of out.split('\0').filter(Boolean)) {
     rmSync(resolve(repo.root, path), { force: true });
   }
 }

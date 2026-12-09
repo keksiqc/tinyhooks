@@ -1,30 +1,30 @@
 // The configuration: where it is, what it may hold, and the settings it gives.
-import { access, readFile } from "node:fs/promises";
-import { basename, extname, join, resolve } from "node:path";
+import { access, readFile } from 'node:fs/promises';
+import { basename, extname, join, resolve } from 'node:path';
 
-import { errorCode, errorMessage } from "./exec.ts";
-import { globToRegex } from "./glob.ts";
+import { errorCode, errorMessage } from './exec.ts';
+import { globToRegex } from './glob.ts';
 
 /** Hook names from githooks(5). */
 export const VALID_HOOKS = [
-  "applypatch-msg",
-  "pre-applypatch",
-  "post-applypatch",
-  "pre-commit",
-  "pre-merge-commit",
-  "prepare-commit-msg",
-  "commit-msg",
-  "post-commit",
-  "pre-rebase",
-  "post-checkout",
-  "post-merge",
-  "pre-push",
-  "reference-transaction",
-  "pre-auto-gc",
-  "post-rewrite",
-  "sendemail-validate",
-  "fsmonitor-watchman",
-  "post-index-change",
+  'applypatch-msg',
+  'pre-applypatch',
+  'post-applypatch',
+  'pre-commit',
+  'pre-merge-commit',
+  'prepare-commit-msg',
+  'commit-msg',
+  'post-commit',
+  'pre-rebase',
+  'post-checkout',
+  'post-merge',
+  'pre-push',
+  'reference-transaction',
+  'pre-auto-gc',
+  'post-rewrite',
+  'sendemail-validate',
+  'fsmonitor-watchman',
+  'post-index-change',
 ] as const;
 
 export type HookName = (typeof VALID_HOOKS)[number];
@@ -58,8 +58,8 @@ export interface Config {
 /** The JSON a user writes. `schema.json` describes the same shape for editors. */
 interface RawConfig {
   $schema?: string;
-  hooks?: Config["hooks"];
-  options?: Partial<StagedSettings> & { preserveUnused?: Config["preserveUnused"] };
+  hooks?: Config['hooks'];
+  options?: Partial<StagedSettings> & { preserveUnused?: Config['preserveUnused'] };
   staged?: Record<string, Commands>;
 }
 
@@ -73,21 +73,21 @@ interface Source {
   raw: Json;
 }
 
-const CONFIG_NAME = "tinyhooks";
-const PACKAGE_FILE = "package.json";
+const CONFIG_NAME = 'tinyhooks';
+const PACKAGE_FILE = 'package.json';
 const CONFIG_FILES = [
   PACKAGE_FILE,
-  ".tinyhooks.json",
-  ".tinyhooks.config.json",
-  "tinyhooks.json",
-  "tinyhooks.config.json",
-  ".config/tinyhooks.json",
+  '.tinyhooks.json',
+  '.tinyhooks.config.json',
+  'tinyhooks.json',
+  'tinyhooks.config.json',
+  '.config/tinyhooks.json',
 ];
 
 export const isHookName = (name: string): name is HookName =>
   VALID_HOOKS.some((hook) => hook === name);
 
-export const formatValidHooks = (): string => `Valid hooks: ${VALID_HOOKS.join(", ")}`;
+export const formatValidHooks = (): string => `Valid hooks: ${VALID_HOOKS.join(', ')}`;
 
 /** A hook or `staged` entry holds one command or a list of commands. This gives the list. */
 export const toCommandList = (command: Commands): Array<string> =>
@@ -103,17 +103,17 @@ export function resolveSettings(
   const pick = (name: keyof StagedSettings) =>
     layers.findLast((layer) => layer?.[name] !== undefined)?.[name] ?? DEFAULT_SETTINGS[name];
   return {
-    allowEmpty: pick("allowEmpty"),
-    bail: pick("bail"),
-    parallel: pick("parallel"),
-    restage: pick("restage"),
+    allowEmpty: pick('allowEmpty'),
+    bail: pick('bail'),
+    parallel: pick('parallel'),
+    restage: pick('restage'),
   };
 }
 
 const isObject = (value: Json): value is JsonObject =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
-const isText = (value: Json): value is string => typeof value === "string" && /\S/u.test(value);
+const isText = (value: Json): value is string => typeof value === 'string' && /\S/u.test(value);
 
 // Each `*Problems` function lists what is wrong with one part, and nothing when it is valid.
 
@@ -133,15 +133,15 @@ const unknownHook = (name: string, path: string) =>
   `${path}: unknown git hook ${JSON.stringify(name)}`;
 
 function preserveUnusedProblems(value: Json): Array<string> {
-  if (typeof value === "boolean") {
+  if (typeof value === 'boolean') {
     return [];
   }
   if (!Array.isArray(value)) {
-    return ["options.preserveUnused: must be true, false or a list of hook names"];
+    return ['options.preserveUnused: must be true, false or a list of hook names'];
   }
   return value.flatMap((hook, index) => {
     const path = `options.preserveUnused[${index}]`;
-    if (typeof hook !== "string") {
+    if (typeof hook !== 'string') {
       return [`${path}: must be a git hook name string`];
     }
     return isHookName(hook) ? [] : [unknownHook(hook, path)];
@@ -149,20 +149,20 @@ function preserveUnusedProblems(value: Json): Array<string> {
 }
 
 function optionProblems(name: string, value: Json): Array<string> {
-  if (name === "preserveUnused") {
+  if (name === 'preserveUnused') {
     return preserveUnusedProblems(value);
   }
   if (!Object.hasOwn(DEFAULT_SETTINGS, name)) {
-    const expected = [...Object.keys(DEFAULT_SETTINGS), "preserveUnused"].join(", ");
+    const expected = [...Object.keys(DEFAULT_SETTINGS), 'preserveUnused'].join(', ');
     return [`options.${name}: unknown option (expected ${expected})`];
   }
-  return typeof value === "boolean" ? [] : [`options.${name}: must be true or false`];
+  return typeof value === 'boolean' ? [] : [`options.${name}: must be true or false`];
 }
 
 function patternProblems(pattern: string, commands: Json): Array<string> {
   const path = `staged[${JSON.stringify(pattern)}]`;
   const problems = commandProblems(commands, path);
-  if (pattern === "") {
+  if (pattern === '') {
     return [...problems, `${path}: glob pattern must not be empty`];
   }
   try {
@@ -174,42 +174,42 @@ function patternProblems(pattern: string, commands: Json): Array<string> {
 }
 
 function sectionProblems(key: string, value: Json): Array<string> {
-  if (key === "$schema") {
-    return isText(value) ? [] : ["$schema: must be a non-blank string"];
+  if (key === '$schema') {
+    return isText(value) ? [] : ['$schema: must be a non-blank string'];
   }
   if (isHookName(key)) {
     return [`${key}: move this hook to "hooks.${key}"`];
   }
-  if (key !== "hooks" && key !== "options" && key !== "staged") {
+  if (key !== 'hooks' && key !== 'options' && key !== 'staged') {
     return [`${key}: unknown key (expected hooks, options, staged or $schema)`];
   }
   if (!isObject(value)) {
-    const expected = key === "staged" ? "an object mapping glob patterns to commands" : "an object";
+    const expected = key === 'staged' ? 'an object mapping glob patterns to commands' : 'an object';
     return [`${key}: must be ${expected}`];
   }
 
   const entries = Object.entries(value);
-  if (key === "hooks") {
+  if (key === 'hooks') {
     return entries.flatMap(([name, command]) =>
       isHookName(name)
         ? commandProblems(command, `hooks.${name}`)
         : [unknownHook(name, `hooks.${name}`)],
     );
   }
-  if (key === "options") {
+  if (key === 'options') {
     return entries.flatMap(([name, option]) => optionProblems(name, option));
   }
   return entries.length === 0
-    ? ["staged: must have at least one pattern"]
+    ? ['staged: must have at least one pattern']
     : entries.flatMap(([pattern, commands]) => patternProblems(pattern, commands));
 }
 
 function configProblems(raw: Json): Array<string> {
   if (!isObject(raw)) {
-    return ["configuration must be an object"];
+    return ['configuration must be an object'];
   }
   const problems = Object.entries(raw).flatMap(([key, value]) => sectionProblems(key, value));
-  if (problems.some((problem) => problem.includes(": unknown git hook "))) {
+  if (problems.some((problem) => problem.includes(': unknown git hook '))) {
     problems.push(formatValidHooks());
   }
   return problems;
@@ -219,7 +219,7 @@ function assertConfig(raw: Json, displayName: string): asserts raw is Json & Raw
   const problems = configProblems(raw);
   if (problems.length > 0) {
     const lines = problems.map((problem) => `  ${problem}`);
-    throw new Error([`Invalid tinyhooks configuration in ${displayName}:`, ...lines].join("\n"));
+    throw new Error([`Invalid tinyhooks configuration in ${displayName}:`, ...lines].join('\n'));
   }
 }
 
@@ -234,7 +234,7 @@ function parseConfig({ displayName, raw }: Source): Config {
 const isJsonValue = (value: unknown): value is Json => value !== undefined;
 
 async function readJson(path: string): Promise<Json> {
-  const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+  const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
   return isJsonValue(parsed) ? parsed : null;
 }
 
@@ -243,7 +243,7 @@ async function readConfigFile(
   displayName: string,
   { required = false } = {},
 ): Promise<Source | undefined> {
-  const isJson = extname(absolutePath).toLowerCase() === ".json";
+  const isJson = extname(absolutePath).toLowerCase() === '.json';
   let raw: Json = null;
   try {
     // Check unsupported paths for existence without reading them.
@@ -254,7 +254,7 @@ async function readConfigFile(
     }
   } catch (error) {
     const code = errorCode(error);
-    if (code === "ENOENT" || code === "ENOTDIR") {
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
       if (required) {
         throw new Error(`Configuration file ${displayName} not found.`, { cause: error });
       }
@@ -295,7 +295,7 @@ async function findConfig(cwd: string): Promise<Source | undefined> {
   }
 
   if (found.length > 1) {
-    const names = found.map(({ displayName }) => displayName).join(", ");
+    const names = found.map(({ displayName }) => displayName).join(', ');
     throw new Error(
       `Found more than one tinyhooks configuration: ${names}. Keep one and delete the others.`,
     );

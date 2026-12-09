@@ -1,19 +1,19 @@
 // The glob patterns of the `staged` key.
 const escapeChar = (char: string) => char.replaceAll(/[\\^$.*+?()[\]{}|/]/gu, String.raw`\$&`);
-const escapeClassChar = (char: string) => (char === "-" ? String.raw`\-` : escapeChar(char));
+const escapeClassChar = (char: string) => (char === '-' ? String.raw`\-` : escapeChar(char));
 
 function bracketEnd(str: string, start: number) {
   let pos = start + 1;
-  if (str[pos] === "!" || str[pos] === "^") {
+  if (str[pos] === '!' || str[pos] === '^') {
     pos++;
   }
-  if (str[pos] === "]") {
+  if (str[pos] === ']') {
     pos++;
   }
   for (; pos < str.length; pos++) {
-    if (str[pos] === "\\") {
+    if (str[pos] === '\\') {
       pos++;
-    } else if (str[pos] === "]") {
+    } else if (str[pos] === ']') {
       return pos;
     }
   }
@@ -21,7 +21,7 @@ function bracketEnd(str: string, start: number) {
 }
 
 function skipLiteral(str: string, pos: number) {
-  if (str[pos] === "\\") {
+  if (str[pos] === '\\') {
     return pos + 1;
   }
   const end = bracketEnd(str, pos);
@@ -34,14 +34,14 @@ function parseBrace(str: string, start: number) {
   let last = start + 1;
   for (let pos = start; pos < str.length; pos++) {
     const char = str.charAt(pos);
-    if (char === "\\" || char === "[") {
+    if (char === '\\' || char === '[') {
       pos = skipLiteral(str, pos);
-    } else if (char === "{") {
+    } else if (char === '{') {
       depth++;
-    } else if (char === "}" && --depth === 0) {
+    } else if (char === '}' && --depth === 0) {
       parts.push(str.slice(last, pos));
       return { end: pos, parts };
-    } else if (char === "," && depth === 1) {
+    } else if (char === ',' && depth === 1) {
       parts.push(str.slice(last, pos));
       last = pos + 1;
     }
@@ -52,9 +52,9 @@ function parseBrace(str: string, start: number) {
 function expandBraces(str: string, from = 0): Array<string> {
   for (let pos = from; pos < str.length; pos++) {
     const char = str.charAt(pos);
-    if (char === "\\" || char === "[") {
+    if (char === '\\' || char === '[') {
       pos = skipLiteral(str, pos);
-    } else if (char === "{") {
+    } else if (char === '{') {
       const brace = parseBrace(str, pos);
       if (!brace) {
         continue;
@@ -72,58 +72,58 @@ function expandBraces(str: string, from = 0): Array<string> {
 }
 
 function bracket(body: string) {
-  const negate = body[0] === "!" || body[0] === "^";
+  const negate = body[0] === '!' || body[0] === '^';
   const chars = negate ? body.slice(1) : body;
-  let set = "";
+  let set = '';
   for (let pos = 0; pos < chars.length; pos++) {
     const char = chars.charAt(pos);
-    if (char === "\\" && pos + 1 < chars.length) {
+    if (char === '\\' && pos + 1 < chars.length) {
       const escaped = chars.charAt(++pos);
       set += /\w/u.test(escaped) ? escaped : escapeClassChar(escaped);
     } else {
       set += String.raw`]^\[`.includes(char) ? `\\${char}` : char;
     }
   }
-  return `[${negate ? "^/" : ""}${set}]`;
+  return `[${negate ? '^/' : ''}${set}]`;
 }
 
 function compile(pattern: string) {
-  let out = "";
+  let out = '';
   for (let pos = 0; pos < pattern.length; pos++) {
     const char = pattern.charAt(pos);
 
-    if (char === "\\") {
+    if (char === '\\') {
       out += pos + 1 < pattern.length ? escapeChar(pattern.charAt(++pos)) : String.raw`\\`;
-    } else if ("?*+@!".includes(char) && pattern[pos + 1] === "(") {
+    } else if ('?*+@!'.includes(char) && pattern[pos + 1] === '(') {
       throw new Error(
         `"${char}(" groups are not supported: use braces like {a,b}, or escape the ( with a backslash`,
       );
-    } else if (char === "/") {
-      if (pattern.startsWith("/**", pos) && pos + 3 === pattern.length) {
-        out += "(?:/.*)?";
+    } else if (char === '/') {
+      if (pattern.startsWith('/**', pos) && pos + 3 === pattern.length) {
+        out += '(?:/.*)?';
         pos += 2;
       } else {
-        out += "/";
+        out += '/';
       }
-    } else if (char === "*") {
+    } else if (char === '*') {
       let end = pos + 1;
-      while (pattern[end] === "*") {
+      while (pattern[end] === '*') {
         end++;
       }
-      const segmentStart = pos === 0 || pattern[pos - 1] === "/";
+      const segmentStart = pos === 0 || pattern[pos - 1] === '/';
       if (end - pos > 1 && segmentStart && end === pattern.length) {
-        out += ".*";
+        out += '.*';
         pos = end - 1;
-      } else if (end - pos > 1 && segmentStart && pattern[end] === "/") {
-        out += "(?:[^/]*/)*";
+      } else if (end - pos > 1 && segmentStart && pattern[end] === '/') {
+        out += '(?:[^/]*/)*';
         pos = end;
       } else {
-        out += "[^/]*";
+        out += '[^/]*';
         pos = end - 1;
       }
-    } else if (char === "?") {
-      out += "[^/]";
-    } else if (char === "[" && bracketEnd(pattern, pos) !== -1) {
+    } else if (char === '?') {
+      out += '[^/]';
+    } else if (char === '[' && bracketEnd(pattern, pos) !== -1) {
       const end = bracketEnd(pattern, pos);
       out += bracket(pattern.slice(pos + 1, end));
       pos = end;
@@ -137,7 +137,7 @@ function compile(pattern: string) {
 /** Convert a glob to an anchored RegExp. Throws for a group like `!(a)`. */
 export function globToRegex(glob: string): RegExp {
   const sources = expandBraces(glob).map((pattern) => compile(pattern));
-  return new RegExp(`^(?:${sources.join("|")})$`, "u");
+  return new RegExp(`^(?:${sources.join('|')})$`, 'u');
 }
 
 /**
@@ -146,6 +146,6 @@ export function globToRegex(glob: string): RegExp {
  */
 export function createMatcher(glob: string): (file: string) => boolean {
   const regex = globToRegex(glob);
-  const anyDepth = !glob.includes("/");
-  return (file: string) => regex.test(anyDepth ? file.slice(file.lastIndexOf("/") + 1) : file);
+  const anyDepth = !glob.includes('/');
+  return (file: string) => regex.test(anyDepth ? file.slice(file.lastIndexOf('/') + 1) : file);
 }

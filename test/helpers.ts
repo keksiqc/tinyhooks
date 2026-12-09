@@ -1,13 +1,13 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import type { SpawnSyncOptions, SpawnSyncReturns } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { execFileSync, spawnSync } from 'node:child_process';
+import type { SpawnSyncOptions, SpawnSyncReturns } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import { onTestFinished } from "vite-plus/test";
+import { onTestFinished } from 'vite-plus/test';
 
-const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 
 export interface TempDir {
   cleanup: () => void;
@@ -38,15 +38,15 @@ export const MARK: string = `require("node:fs").writeFileSync("marker", "1");\n`
 
 /** Put a `tinyhooks` command in `<dir>/node_modules/.bin`, as a package manager would. */
 export function linkCli(dir: string): void {
-  const bin = join(dir, "node_modules", ".bin");
+  const bin = join(dir, 'node_modules', '.bin');
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "tinyhooks"), `#!/bin/sh\nexec node '${CLI}' "$@"\n`);
-  chmodSync(join(bin, "tinyhooks"), 0o755);
+  writeFileSync(join(bin, 'tinyhooks'), `#!/bin/sh\nexec node '${CLI}' "$@"\n`);
+  chmodSync(join(bin, 'tinyhooks'), 0o755);
 }
 
 /** Create an empty temp directory that is not a git repository. */
-export function createTempDir(dirName = "work"): TempDir {
-  const root = mkdtempSync(join(tmpdir(), "tinyhooks-"));
+export function createTempDir(dirName = 'work'): TempDir {
+  const root = mkdtempSync(join(tmpdir(), 'tinyhooks-'));
   const dir = join(root, dirName);
   mkdirSync(dir, { recursive: true });
   return { dir, cleanup: () => rmSync(root, { recursive: true, force: true }) };
@@ -60,10 +60,10 @@ function createRepo(files: Files = {}, options: RepoOptions = {}): Repo {
   const { dir, cleanup } = createTempDir(options.dirName);
 
   function git(...args: Array<string>) {
-    return execFileSync("git", args, {
+    return execFileSync('git', args, {
       cwd: dir,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
   }
 
@@ -72,26 +72,26 @@ function createRepo(files: Files = {}, options: RepoOptions = {}): Repo {
     writeFileSync(join(dir, path), content);
   }
 
-  git("init", "-q", "-b", "main");
-  git("config", "user.name", "Test");
-  git("config", "user.email", "test@example.com");
-  git("config", "commit.gpgsign", "false");
-  git("config", "core.autocrlf", "false");
-  writeFileSync(join(dir, ".git", "info", "exclude"), "node_modules/\n");
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'commit.gpgsign', 'false');
+  git('config', 'core.autocrlf', 'false');
+  writeFileSync(join(dir, '.git', 'info', 'exclude'), 'node_modules/\n');
   linkCli(dir);
   for (const [path, content] of Object.entries(files)) {
     write(path, content);
   }
   if (options.initialCommit ?? true) {
-    git("add", "-A");
-    git("commit", "-q", "--allow-empty", "-m", "init");
+    git('add', '-A');
+    git('commit', '-q', '--allow-empty', '-m', 'init');
   }
 
   return {
     dir,
     git,
     write,
-    read: (path: string) => readFileSync(join(dir, path), "utf8"),
+    read: (path: string) => readFileSync(join(dir, path), 'utf8'),
     cleanup,
   };
 }
@@ -117,12 +117,12 @@ export const tiny = (r: TempDir, ...args: Array<string>): SpawnSyncReturns<strin
 /** Like `tiny`, with `spawnSync` options such as `cwd` or `env`. `env` adds to the environment. */
 export function tinyWith(
   r: { dir: string },
-  { env, ...options }: Omit<SpawnSyncOptions, "encoding">,
+  { env, ...options }: Omit<SpawnSyncOptions, 'encoding'>,
   ...args: Array<string>
 ): SpawnSyncReturns<string> {
-  return spawnSync("node", [CLI, ...args], {
+  return spawnSync('node', [CLI, ...args], {
     cwd: r.dir,
-    encoding: "utf8",
+    encoding: 'utf8',
     ...options,
     env: { ...process.env, ...env },
   });

@@ -1,13 +1,13 @@
-import { execFile } from "node:child_process";
-import type { ExecFileOptions } from "node:child_process";
-import { lstat, mkdtemp, readdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { promisify } from "node:util";
+import { execFile } from 'node:child_process';
+import type { ExecFileOptions } from 'node:child_process';
+import { lstat, mkdtemp, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-const root = resolve(import.meta.dirname, "..");
+const root = resolve(import.meta.dirname, '..');
 
 export interface Runner {
   args: Array<string>;
@@ -18,9 +18,9 @@ export interface Runner {
 
 /** The runners to compare. `tinyhooks` is this checkout, the other two come from npm. */
 export const RUNNERS: Array<Runner> = [
-  { args: [], name: "lint-staged" },
-  { args: [], name: "nano-staged" },
-  { args: ["staged"], local: true, name: "tinyhooks" },
+  { args: [], name: 'lint-staged' },
+  { args: [], name: 'nano-staged' },
+  { args: ['staged'], local: true, name: 'tinyhooks' },
 ];
 
 /** Run a command and return its stdout. Rejects with the stderr text if it fails. */
@@ -31,7 +31,7 @@ export async function exec(
 ): Promise<string> {
   const { stdout } = await execFileAsync(file, args, {
     ...options,
-    encoding: "utf8",
+    encoding: 'utf8',
     maxBuffer: 1 << 26,
   });
   return stdout;
@@ -42,11 +42,11 @@ export const makeTempDir = (prefix: string): Promise<string> =>
 
 /** Pack this checkout the way `npm publish` would, so it has the published files only. */
 async function packLocal(destination: string): Promise<string> {
-  await exec("pnpm", ["pack", "--pack-destination", destination], { cwd: root });
+  await exec('pnpm', ['pack', '--pack-destination', destination], { cwd: root });
   const files = await readdir(destination);
-  const tarball = files.find((file) => file.endsWith(".tgz"));
+  const tarball = files.find((file) => file.endsWith('.tgz'));
   if (!tarball) {
-    throw new Error("pnpm pack wrote no tarball");
+    throw new Error('pnpm pack wrote no tarball');
   }
   return join(destination, tarball);
 }
@@ -57,7 +57,7 @@ export const installSpec = (runner: Runner, tarballDir: string): Promise<string>
 
 /** Install the packages into a project directory, without scripts, audit or funding noise. */
 export const install = (cwd: string, specs: Array<string>): Promise<string> =>
-  exec("npm", ["install", "--save-dev", "--ignore-scripts", "--no-audit", "--no-fund", ...specs], {
+  exec('npm', ['install', '--save-dev', '--ignore-scripts', '--no-audit', '--no-fund', ...specs], {
     cwd,
   });
 

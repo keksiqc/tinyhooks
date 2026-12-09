@@ -12,14 +12,14 @@ import {
   readFileSync,
   unlinkSync,
   writeFileSync,
-} from "node:fs";
-import { join } from "node:path";
+} from 'node:fs';
+import { join } from 'node:path';
 
-import { toCommandList } from "./config.ts";
-import type { Commands, Config } from "./config.ts";
-import { errorCode } from "./exec.ts";
+import { toCommandList } from './config.ts';
+import type { Commands, Config } from './config.ts';
+import { errorCode } from './exec.ts';
 
-const MARKER = "# tinyhooks: managed file, do not edit";
+const MARKER = '# tinyhooks: managed file, do not edit';
 const quote = (value: string) => `'${value.replaceAll("'", String.raw`'\''`)}'`;
 
 /**
@@ -30,30 +30,30 @@ export function commandScript(command: Commands): string {
   const lines = toCommandList(command);
   return lines
     .map((line, i) => (i === lines.length - 1 ? line : `{ ${line}\n} || exit $?`))
-    .join("\n");
+    .join('\n');
 }
 
 function hookScript(binDir: string, command: Commands) {
   return [
-    "#!/bin/sh",
+    '#!/bin/sh',
     MARKER,
     'if [ "${SKIP_TINYHOOKS:-}" = "1" ] || [ "${TINYHOOKS:-}" = "0" ]; then',
-    "  exit 0",
-    "fi",
+    '  exit 0',
+    'fi',
     'if [ -f "${TINYHOOKS_RC:-}" ]; then',
     '  . "$TINYHOOKS_RC"',
-    "fi",
+    'fi',
     `PATH="$PWD"/${quote(binDir)}:"$PATH"`,
     commandScript(command),
-    "",
-  ].join("\n");
+    '',
+  ].join('\n');
 }
 
 /**
  * Who the hook at `path` belongs to. It opens the file once and judges what it opened, so the
  * file cannot change between a check and the read. A link or anything but a file is foreign.
  */
-function hookOwnership(path: string): "foreign" | "managed" | "missing" {
+function hookOwnership(path: string): 'foreign' | 'managed' | 'missing' {
   let fd: number;
   try {
     // Without O_NONBLOCK, opening a named pipe waits for a writer. Windows has neither.
@@ -61,11 +61,11 @@ function hookOwnership(path: string): "foreign" | "managed" | "missing" {
   } catch (error) {
     const entry = lstatSync(path, { throwIfNoEntry: false });
     if (!entry) {
-      return "missing";
+      return 'missing';
     }
     // A dangling link, or a directory on Windows.
     if (!entry.isFile()) {
-      return "foreign";
+      return 'foreign';
     }
     throw error;
   }
@@ -75,7 +75,7 @@ function hookOwnership(path: string): "foreign" | "managed" | "missing" {
     const named = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     // The open followed a link when the name does not hold the file that was opened.
     const direct = named?.isFile() && named.ino === opened.ino;
-    return direct && readFileSync(fd, "utf8").includes(MARKER) ? "managed" : "foreign";
+    return direct && readFileSync(fd, 'utf8').includes(MARKER) ? 'managed' : 'foreign';
   } finally {
     closeSync(fd);
   }
@@ -83,14 +83,14 @@ function hookOwnership(path: string): "foreign" | "managed" | "missing" {
 
 function writeManagedHook(path: string, script: string) {
   const ownership = hookOwnership(path);
-  if (ownership === "foreign") {
+  if (ownership === 'foreign') {
     return false;
   }
 
   try {
-    writeFileSync(path, script, { flag: ownership === "missing" ? "wx" : "w", mode: 0o755 });
+    writeFileSync(path, script, { flag: ownership === 'missing' ? 'wx' : 'w', mode: 0o755 });
   } catch (error) {
-    if (errorCode(error) === "EEXIST") {
+    if (errorCode(error) === 'EEXIST') {
       return false;
     }
     throw error;
@@ -124,13 +124,13 @@ export function removeManagedHooks(
     return { name: entry.name, ownership: hookOwnership(path), path };
   });
   for (const { name, ownership, path } of entries) {
-    if (ownership !== "managed" || keep(name)) {
+    if (ownership !== 'managed' || keep(name)) {
       continue;
     }
     unlinkSync(path);
     removed.push(name);
   }
-  return { hasForeignEntries: entries.some(({ ownership }) => ownership === "foreign"), removed };
+  return { hasForeignEntries: entries.some(({ ownership }) => ownership === 'foreign'), removed };
 }
 
 /** Write the configured scripts and remove stale managed hooks unless preserved. */
@@ -141,9 +141,9 @@ export function installManagedHooks({
   preserveUnused,
 }: {
   binDir: string;
-  hooks: Config["hooks"];
+  hooks: Config['hooks'];
   hooksDir: string;
-  preserveUnused: Config["preserveUnused"];
+  preserveUnused: Config['preserveUnused'];
 }): Installation {
   mkdirSync(hooksDir, { recursive: true });
   const installed: Array<string> = [];

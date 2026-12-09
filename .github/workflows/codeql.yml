@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: "0 6 * * 1" # Run at 6:00 on Monday UTC
+    - cron: '0 6 * * 1' # Run at 6:00 on Monday UTC
 
 permissions: {}
 

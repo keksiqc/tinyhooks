@@ -183,13 +183,13 @@ During a run, tinyhooks saves the index as `tinyhooks.index` in the Git director
 ## Library
 
 ```ts
-import { install, loadConfig, runHook, runStaged, uninstall } from "tinyhooks";
+import { install, loadConfig, runHook, runStaged, uninstall } from 'tinyhooks';
 
 const { files, matched } = await runStaged({
-  config: { "*.ts": "eslint --fix" },
+  config: { '*.ts': 'eslint --fix' },
   onProgress: ({ command, state, step }) => console.log(state, command ?? step),
 });
-await runStaged({ config: { "*.ts": "eslint" }, diff: ["main...HEAD"] });
+await runStaged({ config: { '*.ts': 'eslint' }, diff: ['main...HEAD'] });
 ```
 
 The functions print nothing. `runStaged` reports each finished step and command to `onProgress`, and returns how many files it selected and whether a pattern matched one of them. A command run by `runHook` writes to your terminal, as it does in a hook.
