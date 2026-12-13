@@ -72,11 +72,12 @@ export function run(
   });
 }
 
-/** What a caller can tell apart: a failed command, an emptied commit, no repository. */
+/** What a caller can tell apart: a failed command, an emptied commit, missing Git or repository. */
 export type ErrorCode =
   | 'ECOMMAND'
   | 'EDIRECTORYREPLACEMENT'
   | 'EEMPTYCOMMIT'
+  | 'EGITNOTFOUND'
   | 'ENOTGIT'
   | 'EUNSTAGEDRESTORE';
 

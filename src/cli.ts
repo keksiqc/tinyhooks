@@ -160,7 +160,8 @@ async function installCommand(config: string | undefined) {
   try {
     reportInstall(await install({ config }));
   } catch (error) {
-    if (errorCode(error) !== 'ENOTGIT') {
+    const code = errorCode(error);
+    if (code !== 'ENOTGIT' && code !== 'EGITNOTFOUND') {
       throw error;
     }
     log.warn(`${errorMessage(error)}. Hooks were not installed.`);

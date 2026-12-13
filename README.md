@@ -128,7 +128,7 @@ In a hook, every command runs in a `sh` shell, gets the hook arguments as `$1`, 
 - To skip installed tinyhooks scripts for one command, set `SKIP_TINYHOOKS=1` or `TINYHOOKS=0`. For example, run `TINYHOOKS=0 git commit`.
 - `TINYHOOKS=0` also skips hook installation. Use `TINYHOOKS=0 pnpm install` in CI or in a container build where you do not need hooks.
 - If `TINYHOOKS_RC` names a file, every installed hook sources it before your commands. Use it to set up a Node version manager for Git clients that do not load your shell profile. Give an absolute path.
-- If the directory is not a git repository, `install` prints a warning and exits with code 0. A `prepare` script then does not fail an install that has no `.git` directory.
+- If Git is unavailable or the directory is not in a Git repository, `tinyhooks` and `tinyhooks install` warn and exit with code 0, so a `prepare` script can continue. Other installation errors still fail.
 - tinyhooks never overwrites or removes a hook that it did not write. The `install` command reports these hooks and continues.
 - If `core.hooksPath` points outside `.git`, `install` writes the hooks to that directory and prints where they go. If the directory also holds files that tinyhooks did not write, `install` prints a warning, because another tool such as husky can manage it. Make sure that only one tool manages the directory. To write the hooks to `.git/hooks` again, run `git config --unset core.hooksPath`. tinyhooks never changes `core.hooksPath` itself.
 - If a hook that tinyhooks wrote earlier is no longer configured, tinyhooks removes it. To keep it, set `options.preserveUnused` to `true` or list the hook name.

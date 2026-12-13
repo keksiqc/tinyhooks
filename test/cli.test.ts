@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vite-plus/test';
 
-import { FAIL, FMT, RESET, tiny, tinyWith, testRepo } from './helpers.ts';
+import { FAIL, FMT, RESET, tiny, tinyWith, testRepo, testTempDir } from './helpers.ts';
 import type { Repo } from './helpers.ts';
 
 const repo = (files?: Record<string, string>) =>
@@ -499,6 +499,27 @@ describe('tinyhooks install / uninstall', () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toMatch(/^↓ Not a git repository: .+\. Hooks were not installed\.\n$/u);
   });
+
+  // Windows can find executables outside PATH (for example beside the running application).
+  it.skipIf(process.platform === 'win32')(
+    'warns without Git for both install spellings only',
+    () => {
+      const r = repo({
+        '.tinyhooks.json': JSON.stringify({ hooks: { 'pre-commit': 'echo hi' }, staged: fmtMap }),
+      });
+      const env = { PATH: testTempDir().dir };
+
+      for (const args of [[], ['install']]) {
+        const result = tinyWith(r, { env }, ...args);
+        expect(result.status).toBe(0);
+        expect(result.stderr).toBe('↓ Git executable not found. Hooks were not installed.\n');
+      }
+
+      expect(existsSync(join(r.dir, '.git/hooks/pre-commit'))).toBe(false);
+      expect(tinyWith(r, { env }, 'staged').status).toBe(1);
+      expect(tinyWith(r, { env }, 'uninstall').status).toBe(1);
+    },
+  );
 
   it('install does nothing when TINYHOOKS=0', () => {
     const r = repo({ '.tinyhooks.json': hooks({ 'pre-commit': 'echo a' }) });
