@@ -120,7 +120,7 @@ export function tinyWith(
   { env, ...options }: Omit<SpawnSyncOptions, 'encoding'>,
   ...args: Array<string>
 ): SpawnSyncReturns<string> {
-  return spawnSync('node', [CLI, ...args], {
+  return spawnSync(process.execPath, [CLI, ...args], {
     cwd: r.dir,
     encoding: 'utf8',
     ...options,

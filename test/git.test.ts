@@ -4,8 +4,15 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import { run } from '../src/exec.ts';
-import { openRepository, snapshotIndex } from '../src/git.ts';
+import { hooksInfo, openRepository, snapshotIndex } from '../src/git.ts';
 import { testRepo, testTempDir } from './helpers.ts';
+
+describe('hooksInfo', () => {
+  it('does not classify a missing working directory as a missing Git executable', async () => {
+    const { dir } = testTempDir();
+    await expect(hooksInfo(join(dir, 'missing'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+});
 
 describe('openRepository', () => {
   it('keeps inherited process variables untouched and resolves the active index from a subdirectory', async () => {

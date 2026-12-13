@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 
-import { codedError, errorMessage, run } from './exec.ts';
+import { codedError, errorCode, errorMessage, run } from './exec.ts';
 
 /** The real path of `path`. A part that does not exist yet keeps its name. */
 export function realPath(path: string): string {
@@ -145,17 +145,22 @@ export async function diffFiles(repo: GitRepository, refs: Array<string>): Promi
 
 /** The hooks directory, and whether `core.hooksPath` puts it outside the git directory. */
 export async function hooksInfo(cwd: string): Promise<{ dir: string; external: boolean }> {
+  let out: string;
   try {
-    const out = await git(cwd, ['rev-parse', '--git-path', 'hooks', '--git-common-dir']);
-    const [hooks = '', common = ''] = out.split(/\r?\n/u);
-    const dir = resolve(cwd, hooks);
-    return { dir, external: !isInside(realPath(resolve(cwd, common)), realPath(dir)) };
+    out = await git(cwd, ['rev-parse', '--git-path', 'hooks', '--git-common-dir']);
   } catch (error) {
+    // Node also reports ENOENT when the spawn cwd is missing.
+    if (errorCode(error) === 'ENOENT' && statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+      throw codedError('EGITNOTFOUND', 'Git executable not found', error);
+    }
     if (/not a git repository/iu.test(errorMessage(error))) {
       throw codedError('ENOTGIT', `Not a git repository: ${cwd}`, error);
     }
     throw error;
   }
+  const [hooks = '', common = ''] = out.split(/\r?\n/u);
+  const dir = resolve(cwd, hooks);
+  return { dir, external: !isInside(realPath(resolve(cwd, common)), realPath(dir)) };
 }
 
 /** Resolve Git paths for one staged run without changing the calling process. */
