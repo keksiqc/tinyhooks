@@ -43,7 +43,7 @@
     "prepack": "vp pack"
   },
   "devDependencies": {
-    "@cloudflare/oxlint-config": "^0.3.0",
+    "@cloudflare/oxlint-config": "^0.4.0",
     "@types/node": "^22.20.7",
     "bumpp": "^12.3.0",
     "vite-plus": "^1.10.0"
